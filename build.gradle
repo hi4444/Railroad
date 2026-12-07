@@ -105,6 +105,7 @@ dependencies {
     annotationProcessor 'org.kordamp.jipsy:jipsy-annotations:1.2.0'
     implementation 'org.jetbrains:annotations:26.0.2-1'
     implementation 'com.google.code.gson:gson:2.13.2'
+    implementation 'org.jcraft:jorbis:0.0.17'
     implementation 'com.squareup.okhttp3:okhttp:5.2.1'
     implementation 'org.json:json:20250517'
     implementation 'io.github.palexdev:materialfx:11.17.0'
