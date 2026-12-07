@@ -145,6 +145,18 @@ public final class Settings {
             .build());
 
     /**
+     * Whether the music sequencer plays a short pop when a note is deleted.
+     */
+    public static final Setting<Boolean> MUSIC_SEQUENCER_NOTE_DELETE_SOUND = registerSetting(
+        Setting.builder(Boolean.class, "railroad:note_delete_sound")
+            .treePath("music_sequencer")
+            .category(SettingCategory.simple("railroad:ide.music_sequencer"))
+            .codec(DefaultSettingCodecs.BOOLEAN)
+            .defaultValue(true)
+            .canBeNull(false)
+            .build());
+
+    /**
      * Whether single-child Java package chains share one row in the project explorer.
      */
     public static final Setting<Boolean> COMPACT_MIDDLE_PACKAGES = registerSetting(

@@ -117,21 +117,7 @@ public enum SynthVoice {
             double modulatorPhase = 0;
             for (int index = 0; index < output.length; index++) {
                 double time = (double) index / sampleRate;
-                double value = switch (this) {
-                    case ELECTRIC_PIANO -> Math.sin(phase + 1.5 * Math.exp(-time * 4) * Math.sin(modulatorPhase));
-                    case BELL -> Math.sin(phase + 3.0 * Math.exp(-time * 2) * Math.sin(modulatorPhase * 3.5));
-                    case ORGAN -> (Math.sin(phase) + 0.5 * Math.sin(phase * 2) + 0.25 * Math.sin(phase * 3)
-                        + 0.125 * Math.sin(phase * 4)) / 1.875;
-                    case SINE -> Math.sin(phase);
-                    case TRIANGLE -> 2 / Math.PI * Math.asin(Math.sin(phase));
-                    case SQUARE -> Math.sin(phase) >= 0 ? 0.6 : -0.6;
-                    case SAWTOOTH -> 0.6 * (((phase / (2 * Math.PI)) % 1.0) * 2 - 1);
-                    case BASS -> 0.5 * (Math.sin(phase) >= 0 ? 1 : -1) * 0.6 + 0.5 * Math.sin(phase / 2);
-                    case KICK -> Math.sin(2 * Math.PI * (45 * time + 90 / 25.0 * (1 - Math.exp(-25 * time))));
-                    case SNARE -> 0.7 * (random.nextDouble() * 2 - 1) + 0.3 * Math.sin(2 * Math.PI * 185 * time);
-                    case HI_HAT -> highPassNoise(random);
-                    case PLUCK -> 0;
-                };
+                double value = oscillator(time, phase, modulatorPhase, random);
 
                 output[index] = (float) (value * envelope(time, held));
                 phase += 2 * Math.PI * frequency / sampleRate;
@@ -140,6 +126,24 @@ public enum SynthVoice {
         }
 
         return output;
+    }
+
+    private double oscillator(double time, double phase, double modulatorPhase, Random random) {
+        return switch (this) {
+            case ELECTRIC_PIANO -> Math.sin(phase + 1.5 * Math.exp(-time * 4) * Math.sin(modulatorPhase));
+            case BELL -> Math.sin(phase + 3.0 * Math.exp(-time * 2) * Math.sin(modulatorPhase * 3.5));
+            case ORGAN ->
+                (Math.sin(phase) + 0.5 * Math.sin(phase * 2) + 0.25 * Math.sin(phase * 3) + 0.125 * Math.sin(phase * 4))
+                    / 1.875;
+            case PLUCK, SINE -> Math.sin(phase);
+            case TRIANGLE -> 2 / Math.PI * Math.asin(Math.sin(phase));
+            case SQUARE -> Math.sin(phase) >= 0 ? 0.6 : -0.6;
+            case SAWTOOTH -> 0.6 * (((phase / (2 * Math.PI)) % 1.0) * 2 - 1);
+            case BASS -> 0.5 * (Math.sin(phase) >= 0 ? 1 : -1) * 0.6 + 0.5 * Math.sin(phase / 2);
+            case KICK -> Math.sin(2 * Math.PI * (45 * time + 90 / 25.0 * (1 - Math.exp(-25 * time))));
+            case SNARE -> 0.7 * (random.nextDouble() * 2 - 1) + 0.3 * Math.sin(2 * Math.PI * 185 * time);
+            case HI_HAT -> highPassNoise(random);
+        };
     }
 
     private double envelope(double time, double held) {
