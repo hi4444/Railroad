@@ -91,6 +91,19 @@ public class EditorTabManager {
     }
 
     /**
+     * Lists the files shown in open tabs that are a path or lie inside it.
+     * Call on the JavaFX application thread.
+     *
+     * @param path a file or a directory
+     * @return the normalized paths of the open files at or under the path
+     */
+    public List<Path> openPathsUnder(Path path) {
+        Path normalized = path.toAbsolutePath().normalize();
+        return openTabs.values().stream().map(EditorTab::path)
+            .filter(open -> open.toAbsolutePath().normalize().startsWith(normalized)).toList();
+    }
+
+    /**
      * Returns the live source editor that owns a document's buffer, file watching and persistence.
      * Call on the JavaFX application thread. Lazy editors that have not created their source are not returned.
      *
@@ -684,7 +697,7 @@ public class EditorTabManager {
      */
     public void restore(Iterable<Path> paths, Path activePath) {
         Objects.requireNonNull(paths, "Paths cannot be null");
-        List<EditorTabSessionState> legacyState = new ArrayList<EditorTabSessionState>();
+        List<EditorTabSessionState> legacyState = new ArrayList<>();
         int order = 0;
         for (Path path : paths) {
             if (path != null) {
@@ -942,7 +955,7 @@ public class EditorTabManager {
                 .map(EditorTabSessionState::editorGroupId)
                 .collect(Collectors.toSet());
 
-            List<Map.Entry<DetachedEditorWindowState, Map<String, DetachableTabPane>>> detachedLayouts = new ArrayList<Map.Entry<DetachedEditorWindowState, Map<String, DetachableTabPane>>>();
+            List<Map.Entry<DetachedEditorWindowState, Map<String, DetachableTabPane>>> detachedLayouts = new ArrayList<>();
             if (idePane != null) {
                 for (DetachedEditorWindowState windowState : workspaceState.detachedWindows()) {
                     Set<String> windowGroups = new LinkedHashSet<>();
@@ -1298,7 +1311,7 @@ public class EditorTabManager {
     }
 
     private static List<DetachableTabPane> collectEditorPanes(Node root) {
-        List<DetachableTabPane> panes = new ArrayList<DetachableTabPane>();
+        List<DetachableTabPane> panes = new ArrayList<>();
         collectTabPanes(root, panes);
         return panes;
     }
@@ -1816,7 +1829,7 @@ public class EditorTabManager {
         Window mainWindow = mainRoot == null || mainRoot.getScene() == null
             ? null
             : mainRoot.getScene().getWindow();
-        List<DetachedEditorWindowState> detachedWindows = new ArrayList<DetachedEditorWindowState>();
+        List<DetachedEditorWindowState> detachedWindows = new ArrayList<>();
         Set<Window> capturedWindows = Collections.newSetFromMap(new IdentityHashMap<>());
         selectionListeners.keySet().stream()
             .map(DetachableTabPane::getScene)
@@ -1899,7 +1912,7 @@ public class EditorTabManager {
 
         selectionListeners.keySet().forEach(this::reconcilePaneMembership);
 
-        List<EditorTabSessionState> sessionState = new ArrayList<EditorTabSessionState>();
+        List<EditorTabSessionState> sessionState = new ArrayList<>();
         Set<DocumentId> capturedTabs = new HashSet<>();
         DocumentId activeDocumentId = Optional.ofNullable(Services.IDE_STATE.getActiveDocument())
             .map(Services.IDE_STATE::identifyDocument)
@@ -2220,6 +2233,8 @@ public class EditorTabManager {
         Runnable update = () -> findOpen(deletedPath.get()).ifPresent(editorTab -> {
             if (editorTab.view().activeEditor() != null) {
                 editorTab.view().activeEditor().markBackingFileDeleted();
+            } else {
+                close(editorTab);
             }
         });
 
@@ -2724,7 +2739,7 @@ public class EditorTabManager {
         if (sourceTabPane.getScene() == null)
             return List.of();
 
-        List<DetachableTabPane> groups = new ArrayList<DetachableTabPane>();
+        List<DetachableTabPane> groups = new ArrayList<>();
         collectEditorGroups(sourceTabPane.getScene().getRoot(), groups);
         return groups;
     }
