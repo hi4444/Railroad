@@ -1,0 +1,22 @@
+Recorded instruments used by the Railroad music sequencer
+
+These samples come from the tonejs-instruments collection by Nicholaus P. Brosowsky
+(https://github.com/nbrosowsky/tonejs-instruments), which releases its samples under the Creative
+Commons Attribution 3.0 license (https://creativecommons.org/licenses/by/3.0/). Railroad keeps a
+subset of the original OGG files unchanged.
+
+Original sources and their licenses:
+- Piano: Versilian Studios Chamber Orchestra 2 Community Edition
+  (https://versilian-studios.com/vsco-community/), CC0 1.0 (public domain).
+- Acoustic guitar: University of Iowa Electronic Music Studios, Musical Instrument Samples
+  (https://theremin.music.uiowa.edu/MIS.html), free to use for any project without restrictions.
+- Electric guitar: Karoryfer Samples (https://shop.karoryfer.com/pages/free-samples), CC0 1.0
+  (public domain).
+- Nylon guitar: "ClassicalGuitar-multisampled" by quartertone
+  (https://freesound.org/people/quartertone/packs/11573/), Creative Commons Attribution 4.0
+  (https://creativecommons.org/licenses/by/4.0/).
+- Electric bass: Karoryfer Samples (https://shop.karoryfer.com/pages/free-samples), CC0 1.0
+  (public domain).
+
+If you share music or a resource pack made with these instruments, credit Nicholaus P. Brosowsky
+(tonejs-instruments) and, when the nylon guitar is used, quartertone on Freesound.
