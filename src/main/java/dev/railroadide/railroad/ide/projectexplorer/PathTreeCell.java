@@ -126,7 +126,8 @@ public class PathTreeCell extends TreeCell<PathItem> {
             commandItem("railroad.project_explorer.menu.folder", Commands.CREATE_PROJECT_EXPLORER_FOLDER, cell),
             commandItem("railroad.project_explorer.menu.java_class", Commands.CREATE_JAVA_CLASS, cell),
             commandItem("railroad.project_explorer.menu.json", Commands.CREATE_JSON, cell),
-            commandItem("railroad.project_explorer.menu.text", Commands.CREATE_TEXT, cell));
+            commandItem("railroad.project_explorer.menu.text", Commands.CREATE_TEXT, cell),
+            commandItem("railroad.project_explorer.menu.music_sequence", Commands.CREATE_MUSIC_SEQUENCE, cell));
         var openIn = new LocalizedMenu("railroad.project_explorer.menu.open_in");
         openIn.getItems().addAll(
             commandItem(OperatingSystem.isMac()

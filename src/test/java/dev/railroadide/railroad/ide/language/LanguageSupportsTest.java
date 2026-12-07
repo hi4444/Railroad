@@ -4,6 +4,7 @@ import dev.railroadide.railroad.ide.language.impl.JavaLanguageSupport;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -21,11 +22,21 @@ public class LanguageSupportsTest {
 
             assertEquals(first, second);
             assertTrue(LanguageSupportRegistry.contains(JavaLanguageSupport.LANGUAGE_ID));
-            assertEquals(5, second.size());
+            assertEquals(7, second.size());
         } finally {
             LanguageSupports.reset();
             LanguageSupports.initialize();
         }
+    }
+
+    @Test
+    public void musicSequencesOpenInTheSequencerAndOtherJsonStaysJson() {
+        LanguageSupports.initialize();
+
+        assertEquals("music_sequence", LanguageSupportRegistry.find(Path.of("songs", "theme.music.json"))
+            .orElseThrow().languageId());
+        assertNotEquals("music_sequence", LanguageSupportRegistry.find(Path.of("sounds.json"))
+            .orElseThrow().languageId());
     }
 
     @Test

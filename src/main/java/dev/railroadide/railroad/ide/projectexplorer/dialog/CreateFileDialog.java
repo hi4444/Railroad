@@ -44,6 +44,7 @@ public class CreateFileDialog {
             case JAVA_CLASS -> "railroad.dialog.create_file.title.java_class";
             case JSON -> "railroad.dialog.create_file.title.json";
             case TXT -> "railroad.dialog.create_file.title.txt";
+            case MUSIC_SEQUENCE -> "railroad.dialog.create_file.title.music_sequence";
         });
 
         var root = new RRGridPane();
@@ -55,6 +56,7 @@ public class CreateFileDialog {
             case JAVA_CLASS -> "railroad.dialog.create_file.title.java_class";
             case JSON -> "railroad.dialog.create_file.title.json";
             case TXT -> "railroad.dialog.create_file.title.txt";
+            case MUSIC_SEQUENCE -> "railroad.dialog.create_file.title.music_sequence";
         });
 
         var textField = new TextField();
@@ -82,6 +84,8 @@ public class CreateFileDialog {
             case JSON -> new TypeSelection[]{TypeSelection.JSON};
 
             case TXT -> new TypeSelection[]{TypeSelection.TXT};
+
+            case MUSIC_SEQUENCE -> new TypeSelection[]{TypeSelection.MUSIC_SEQUENCE};
 
             default -> new TypeSelection[0];
         });
@@ -203,7 +207,11 @@ public class CreateFileDialog {
         /**
          * Creates a plain text file.
          */
-        TXT("Text File", "txt", null, "");
+        TXT("Text File", "txt", null, ""),
+        /**
+         * Creates an empty music sequence, opened in the piano-roll music sequencer.
+         */
+        MUSIC_SEQUENCE("Music Sequence", "music.json", null, "");
 
         private final String name;
         private final String extension;

@@ -23,5 +23,9 @@ public enum FileCreateType {
     /**
      * Creates a plain text file.
      */
-    TXT
+    TXT,
+    /**
+     * Creates an empty music sequence for the piano-roll sequencer.
+     */
+    MUSIC_SEQUENCE
 }

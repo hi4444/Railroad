@@ -828,6 +828,12 @@ public final class Commands {
     public static final Command<ExplorerTarget> CREATE_TEXT = registerProjectExplorerCommand(
         "railroad:create_text", "railroad.command.create_text", t -> t.create(FileCreateType.TXT), List.of());
     /**
+     * Invokes the create music sequence action on the supplied target.
+     */
+    public static final Command<ExplorerTarget> CREATE_MUSIC_SEQUENCE = registerProjectExplorerCommand(
+        "railroad:create_music_sequence", "railroad.command.create_music_sequence",
+        t -> t.create(FileCreateType.MUSIC_SEQUENCE), List.of());
+    /**
      * Invokes the expand explorer action on the supplied target.
      */
     public static final Command<ExplorerTarget> EXPAND_EXPLORER = registerProjectExplorerCommand(

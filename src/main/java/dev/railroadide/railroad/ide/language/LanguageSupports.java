@@ -9,7 +9,8 @@ import java.util.List;
 public final class LanguageSupports {
     private static final List<LanguageSupport> BUILT_INS = List.of(new JavaLanguageSupport(),
         new JsonLanguageSupport(), new MarkdownLanguageSupport(), PlainTextLanguageSupport.INSTANCE,
-        ImageLanguageSupport.INSTANCE, NbtLanguageSupport.INSTANCE);
+        ImageLanguageSupport.INSTANCE, NbtLanguageSupport.INSTANCE,
+        MusicSequenceLanguageSupport.INSTANCE);
 
     private LanguageSupports() {
     }
