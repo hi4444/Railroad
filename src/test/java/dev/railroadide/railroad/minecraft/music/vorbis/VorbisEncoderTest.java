@@ -1,5 +1,6 @@
 package dev.railroadide.railroad.minecraft.music.vorbis;
 
+import dev.railroadide.railroad.minecraft.music.SynthVoice;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -133,7 +134,8 @@ public class VorbisEncoderTest {
             var decoded = OggVorbisDecoder.decode(encoded);
             assertEquals(length, decoded.samples().length);
             double signalToNoise = signalToNoise(input, decoded.samples());
-            assertTrue(signalToNoise > 12 + quality, "quality " + quality + ": " + signalToNoise + " dB");
+            // Perceptual coding hides noise under louder sound, so plain signal to noise stays modest.
+            assertTrue(signalToNoise > 6 + quality, "quality " + quality + ": " + signalToNoise + " dB");
             assertTrue(signalToNoise >= previous - 1, "quality " + quality + " is worse than lower settings");
             previous = signalToNoise;
         }
@@ -153,6 +155,117 @@ public class VorbisEncoderTest {
         }
 
         assertThrows(IllegalArgumentException.class, () -> VorbisEncoder.encode(new float[10], 0, 5));
+    }
+
+    /**
+     * Music compresses far below 16-bit PCM, and silence costs almost nothing, because codebooks are fitted to each
+     * file.
+     */
+    @Test
+    public void musicCompressesAndSilenceIsTiny() throws Exception {
+        int length = SAMPLE_RATE * 6;
+        float[] music = new float[length];
+        int[] melody = {60, 64, 67, 72, 67, 64, 62, 65};
+
+        for (int note = 0; note < 24; note++) {
+            int start = note * length / 24;
+            float[] sound = SynthVoice.ELECTRIC_PIANO.render(
+                melody[note % melody.length], 0.2, SAMPLE_RATE);
+            float[] drum = (note % 2 == 0
+                ? SynthVoice.KICK
+                : SynthVoice.SNARE).render(36, 0.1, SAMPLE_RATE);
+            for (int index = 0; index < sound.length && start + index < length; index++) {
+                music[start + index] += 0.4f * sound[index];
+            }
+
+            for (int index = 0; index < drum.length && start + index < length; index++) {
+                music[start + index] += 0.3f * drum[index];
+            }
+        }
+
+        byte[] encoded = VorbisEncoder.encode(music, SAMPLE_RATE, VorbisEncoder.DEFAULT_QUALITY);
+        assertTrue(encoded.length < length * 2 / 6, "encoded size " + encoded.length + " for " + length * 2);
+        assertEquals(length, OggVorbisDecoder.decode(encoded).samples().length);
+        assertTrue(VorbisEncoder.encode(new float[SAMPLE_RATE * 10], SAMPLE_RATE, 6).length < 4096);
+    }
+
+    /**
+     * Noise from a sharp attack stays well below the quiet sound playing before it.
+     */
+    @Test
+    public void attacksKeepPreEchoLow() throws Exception {
+        int length = SAMPLE_RATE * 2;
+        int hit = 30000;
+        float[] input = new float[length];
+        var random = new Random(3);
+        for (int index = 0; index < length; index++) {
+            input[index] = (float) (0.05 * Math.sin(2 * Math.PI * 440 * index / SAMPLE_RATE));
+            if (index >= hit) {
+                input[index] += (float) (0.8 * (random.nextDouble() * 2 - 1) * Math.exp(-(index - hit) / 4000.0));
+            }
+        }
+
+        float[] decoded = OggVorbisDecoder.decode(VorbisEncoder.encode(input, SAMPLE_RATE,
+            VorbisEncoder.DEFAULT_QUALITY)).samples();
+        double signal = 0;
+        double noise = 0;
+        for (int index = hit - 2048; index < hit; index++) {
+            signal += input[index] * (double) input[index];
+            // Error is low-passed below about 11 kHz: frequencies under the threshold of hearing are left out on
+            // purpose.
+            double error = 0;
+            for (int tap = 0; tap < 4; tap++) {
+                error += (decoded[index - tap] - input[index - tap]) / 4.0;
+            }
+
+            noise += error * error;
+        }
+
+        double preEcho = 10 * Math.log10(noise / signal);
+        assertTrue(preEcho < -15, "pre-echo " + preEcho + " dB");
+    }
+
+    /**
+     * Sounds below the threshold of hearing are not spent bits on, while louder ones at the same pitch are kept.
+     */
+    @Test
+    public void inaudibleSoundsAreDropped() throws Exception {
+        float[] quiet = new float[SAMPLE_RATE];
+        float[] loud = new float[SAMPLE_RATE];
+        for (int index = 0; index < quiet.length; index++) {
+            double tone = Math.sin(2 * Math.PI * 18000 * index / SAMPLE_RATE);
+            quiet[index] = (float) (0.0005 * tone);
+            loud[index] = (float) (0.5 * tone);
+        }
+
+        float[] decodedQuiet = OggVorbisDecoder.decode(VorbisEncoder.encode(quiet, SAMPLE_RATE, 6)).samples();
+        float[] decodedLoud = OggVorbisDecoder.decode(VorbisEncoder.encode(loud, SAMPLE_RATE, 6)).samples();
+        assertTrue(peak(decodedQuiet) < 1e-4, "quiet peak " + peak(decodedQuiet));
+        assertTrue(signalToNoise(loud, decodedLoud) > 15);
+    }
+
+    /**
+     * The psychoacoustic formulas match their published shapes.
+     */
+    @Test
+    public void psychoacousticModelFormulas() {
+        assertEquals(8.5, PsychoacousticModel.bark(1000), 0.1);
+        assertEquals(24, PsychoacousticModel.bark(15500), 0.5);
+        assertTrue(PsychoacousticModel.hearingThresholdDecibels(3500) < 0);
+        assertTrue(PsychoacousticModel.hearingThresholdDecibels(50) > 30);
+        assertTrue(PsychoacousticModel.hearingThresholdDecibels(18000) > 80);
+        assertEquals(0, PsychoacousticModel.spreadingDecibels(0), 0.05);
+        assertTrue(PsychoacousticModel.spreadingDecibels(-1) < PsychoacousticModel.spreadingDecibels(1),
+            "masking spreads further toward higher frequencies");
+    }
+
+    private static float peak(float[] samples) {
+        float peak = 0;
+        for (float sample : samples) {
+            peak = Math.max(peak, Math.abs(sample));
+        }
+
+        return peak;
     }
 
     private static double signalToNoise(float[] expected, float[] actual) {

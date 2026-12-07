@@ -4,16 +4,19 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 /**
  * Encodes mono audio as Ogg Vorbis, the format Minecraft plays, in pure Java.
  *
  * <p>
  * The encoder keeps the Vorbis feature set small: one mode with 2048-sample blocks, a floor of type 1 with fixed
- * points that follows the spectral envelope, and type 1 residue coded in two cascaded passes with fixed Huffman
- * codebooks. The floor sets the quantization step for each frequency, so quality trades against size by placing the
- * floor further below the envelope.
+ * points, and type 1 residue in up to two cascaded passes. A {@link PsychoacousticModel} decides how much noise each
+ * frequency can hide, and the floor is placed so the quantization step stays under that level. Encoding takes two
+ * passes: the first quantizes every block and counts the symbols, the second writes the stream with Huffman
+ * codebooks built from those counts.
  * </p>
  */
 public final class VorbisEncoder {
@@ -50,21 +53,40 @@ public final class VorbisEncoder {
 
     private static final int PARTITION_SIZE = 16;
     private static final int PARTITIONS = HALF_BLOCK / PARTITION_SIZE;
+    private static final int SILENT_CLASS = 0;
+    private static final int SMALL_CLASS = 1;
+    private static final int FINE_CLASS = 2;
+    private static final int COARSE_CLASS = 3;
+    private static final int CLASSES = 4;
+    private static final int SMALL_DIMENSIONS = 4;
+    private static final int SMALL_LIMIT = 1;
+    private static final int FINE_DIMENSIONS = 2;
+    private static final int FINE_LIMIT = 5;
     private static final int COARSE_STEP = 9;
     private static final int COARSE_LIMIT = 15;
-    private static final int FINE_LIMIT = 5;
+    private static final double LARGEST_RESIDUE = COARSE_LIMIT * COARSE_STEP - FINE_LIMIT;
     private static final double MINIMUM_FLOOR = 3e-5;
+    private static final int ATTACK_SEGMENT = 128;
+    private static final double ATTACK_RATIO = 8;
+    private static final double ATTACK_THRESHOLD = 1e-6 * ATTACK_SEGMENT;
+    private static final double MAXIMUM_ATTACK_OFFSET = 30;
     private static final double[] FLOOR_TABLE = createFloorTable();
     private static final int[] SORTED_POINTS = sortedPointOrder();
     private static final int[][] NEIGHBORS = neighbors();
 
-    private final VorbisCodebook floorBook;
-    private final VorbisCodebook classBook;
-    private final VorbisCodebook coarseBook;
-    private final VorbisCodebook fineBook;
     private final double[] window = new double[BLOCK_SIZE];
     private final ModifiedDiscreteCosineTransform transform = new ModifiedDiscreteCosineTransform(BLOCK_SIZE);
-    private final double floorRatio;
+    private final double maskingOffset;
+    private final long[] floorCounts = new long[FLOOR_RANGE];
+    private final long[] classCounts = new long[CLASSES];
+    private final long[] smallCounts = new long[pow(2 * SMALL_LIMIT + 1, SMALL_DIMENSIONS)];
+    private final long[] fineCounts = new long[pow(2 * FINE_LIMIT + 1, FINE_DIMENSIONS)];
+    private final long[] coarseCounts = new long[2 * COARSE_LIMIT + 1];
+    private VorbisCodebook floorBook;
+    private VorbisCodebook classBook;
+    private VorbisCodebook smallBook;
+    private VorbisCodebook fineBook;
+    private VorbisCodebook coarseBook;
 
     /**
      * Creates an encoder.
@@ -73,19 +95,7 @@ public final class VorbisEncoder {
      *            cleaner
      */
     public VorbisEncoder(int quality) {
-        int clamped = Math.clamp(quality, MINIMUM_QUALITY, MAXIMUM_QUALITY);
-        this.floorRatio = 1.0 / (6 + 4 * clamped);
-        double[] floorWeights = new double[FLOOR_RANGE];
-        for (int value = 0; value < FLOOR_RANGE; value++) {
-            floorWeights[value] = 1 / Math.pow(1 + value, 1.5);
-        }
-
-        this.floorBook = VorbisCodebook.scalar(floorWeights);
-        this.classBook = VorbisCodebook.scalar(new double[]{0.45, 0.35, 0.2});
-
-        this.coarseBook = VorbisCodebook.lattice(1, -COARSE_LIMIT * COARSE_STEP, COARSE_STEP,
-            laplacianWeights(COARSE_LIMIT, 0.45));
-        this.fineBook = VorbisCodebook.lattice(2, -FINE_LIMIT, 1, laplacianWeights(FINE_LIMIT, 0.8));
+        this.maskingOffset = 4 + 2.6 * Math.clamp(quality, MINIMUM_QUALITY, MAXIMUM_QUALITY);
         for (int index = 0; index < BLOCK_SIZE; index++) {
             double inner = Math.sin(Math.PI * (index + 0.5) / BLOCK_SIZE);
             window[index] = Math.sin(Math.PI / 2 * inner * inner);
@@ -101,7 +111,7 @@ public final class VorbisEncoder {
      * @return the file bytes
      */
     public static byte[] encode(float[] samples, int sampleRate, int quality) {
-        var output = new ByteArrayOutputStream(samples.length / 4 + 8192);
+        var output = new ByteArrayOutputStream(samples.length / 8 + 8192);
         try {
             new VorbisEncoder(quality).encode(samples, sampleRate, output);
         } catch (IOException exception) {
@@ -112,7 +122,7 @@ public final class VorbisEncoder {
     }
 
     /**
-     * Encodes mono samples into a complete Ogg Vorbis stream.
+     * Encodes mono samples into a complete Ogg Vorbis stream. An encoder instance encodes one stream.
      *
      * @param samples the samples, between -1 and 1
      * @param sampleRate the sample rate in hertz
@@ -123,15 +133,34 @@ public final class VorbisEncoder {
         if (sampleRate <= 0)
             throw new IllegalArgumentException("Invalid sample rate " + sampleRate);
 
+        if (floorBook != null)
+            throw new IllegalStateException("An encoder encodes one stream");
+
+        List<QuantizedBlock> blocks = analyze(samples, sampleRate);
+        buildCodebooks();
         var pages = new OggPageWriter(output, Arrays.hashCode(samples) ^ sampleRate);
         pages.writePacket(identificationHeader(sampleRate), 0, true, false);
         pages.writePacket(commentHeader(), 0, false, false);
         pages.writePacket(setupHeader(), 0, true, false);
+        int lastBlock = blocks.size() - 1;
+        for (int blockIndex = 0; blockIndex <= lastBlock; blockIndex++) {
+            boolean last = blockIndex == lastBlock;
+            long granule = last ? samples.length : (long) blockIndex * HALF_BLOCK;
+            // Ending the first audio page early gives decoders a granule position to align the start of the stream
+            // with.
+            pages.writePacket(audioPacket(blocks.get(blockIndex)), granule, blockIndex == 1, last);
+            blocks.set(blockIndex, null);
+        }
+    }
 
+    private List<QuantizedBlock> analyze(float[] samples, int sampleRate) {
+        double scale = 2.0 / HALF_BLOCK;
+        var model = new PsychoacousticModel(sampleRate, HALF_BLOCK, maskingOffset, fullScaleCoefficient(scale));
         int lastBlock = Math.max(1, (samples.length + HALF_BLOCK - 1) / HALF_BLOCK);
+        List<QuantizedBlock> blocks = new ArrayList<>(lastBlock + 1);
         double[] block = new double[BLOCK_SIZE];
         double[] coefficients = new double[HALF_BLOCK];
-        double scale = 2.0 / HALF_BLOCK;
+        double[] allowedNoise = new double[HALF_BLOCK];
         for (int blockIndex = 0; blockIndex <= lastBlock; blockIndex++) {
             int start = (blockIndex - 1) * HALF_BLOCK;
             for (int index = 0; index < BLOCK_SIZE; index++) {
@@ -145,12 +174,180 @@ public final class VorbisEncoder {
                 coefficients[index] *= scale;
             }
 
-            boolean last = blockIndex == lastBlock;
-            long granule = last ? samples.length : (long) blockIndex * HALF_BLOCK;
-            // Ending the first audio page early gives decoders a granule position to align the start of the stream
-            // with.
-            pages.writePacket(audioPacket(coefficients), granule, blockIndex == 1, last);
+            model.allowedNoise(coefficients, attackOffset(samples, start), allowedNoise);
+            blocks.add(quantizeBlock(coefficients, allowedNoise));
         }
+
+        return blocks;
+    }
+
+    /**
+     * Measures how far noise must be pushed down in a block with a sharp attack. Long blocks spread quantization
+     * noise over their whole length, so noise placed ahead of an attack is masked only by the quieter sound before it
+     * and would otherwise be heard as pre-echo.
+     *
+     * @return the extra masking offset in decibels, zero for blocks without an attack
+     */
+    private static double attackOffset(float[] samples, int start) {
+        int segments = BLOCK_SIZE / ATTACK_SEGMENT;
+        double[] energies = new double[segments];
+        double total = 0;
+        for (int segment = 0; segment < segments; segment++) {
+            int from = start + segment * ATTACK_SEGMENT;
+            for (int index = Math.max(0, from); index < Math.min(samples.length, from + ATTACK_SEGMENT); index++) {
+                energies[segment] += samples[index] * (double) samples[index];
+            }
+
+            total += energies[segment];
+        }
+
+        double earlier = 0;
+        for (int segment = 0; segment < segments; segment++) {
+            double before = segment == 0 ? 0 : earlier / segment;
+            if (segment > 0 && energies[segment] > ATTACK_THRESHOLD && energies[segment] > ATTACK_RATIO * before) {
+                double ratio = (total / segments) / Math.max(before, ATTACK_THRESHOLD / 1000);
+                return Math.clamp(10 * Math.log10(ratio), 0, MAXIMUM_ATTACK_OFFSET);
+            }
+
+            earlier += energies[segment];
+        }
+
+        return 0;
+    }
+
+    private double fullScaleCoefficient(double scale) {
+        double[] block = new double[BLOCK_SIZE];
+        double[] coefficients = new double[HALF_BLOCK];
+        int bin = 46;
+        for (int index = 0; index < BLOCK_SIZE; index++) {
+            block[index] = Math.sin(2 * Math.PI * (bin + 0.5) * index / BLOCK_SIZE) * window[index];
+        }
+
+        transform.forward(block, coefficients);
+        double peak = 0;
+        for (double coefficient : coefficients) {
+            peak = Math.max(peak, Math.abs(coefficient * scale));
+        }
+
+        return peak;
+    }
+
+    private QuantizedBlock quantizeBlock(double[] coefficients, double[] allowedNoise) {
+        int[] coded = new int[FLOOR_POINTS.length];
+        int[] finalValues = new int[FLOOR_POINTS.length];
+        boolean[] vertices = new boolean[FLOOR_POINTS.length];
+        chooseFloor(coefficients, allowedNoise, coded, finalValues, vertices);
+        double[] floor = renderFloor(finalValues, vertices);
+        byte[] classes = new byte[PARTITIONS];
+        byte[] coarse = new byte[HALF_BLOCK];
+        byte[] fine = new byte[HALF_BLOCK];
+        boolean audible = false;
+        for (int partition = 0; partition < PARTITIONS; partition++) {
+            classes[partition] = (byte) quantizePartition(coefficients, floor, partition * PARTITION_SIZE, coarse,
+                fine);
+            audible |= classes[partition] != SILENT_CLASS;
+        }
+
+        if (!audible)
+            return QuantizedBlock.SILENT;
+
+        for (int point = 2; point < FLOOR_POINTS.length; point++) {
+            floorCounts[coded[point]]++;
+        }
+
+        var quantized = new QuantizedBlock(coded, classes, coarse, fine);
+        for (int partition = 0; partition < PARTITIONS; partition++) {
+            classCounts[classes[partition]]++;
+            int start = partition * PARTITION_SIZE;
+            switch (classes[partition]) {
+                case SMALL_CLASS -> {
+                    for (int index = start; index < start + PARTITION_SIZE; index += SMALL_DIMENSIONS) {
+                        smallCounts[smallEntry(fine, index)]++;
+                    }
+                }
+
+                case FINE_CLASS, COARSE_CLASS -> {
+                    for (int index = start; index < start + PARTITION_SIZE; index += FINE_DIMENSIONS) {
+                        fineCounts[fineEntry(fine, index)]++;
+                        if (classes[partition] == COARSE_CLASS) {
+                            coarseCounts[coarse[index] + COARSE_LIMIT]++;
+                            coarseCounts[coarse[index + 1] + COARSE_LIMIT]++;
+                        }
+                    }
+                }
+
+                default -> {
+                }
+            }
+        }
+
+        return quantized;
+    }
+
+    private int quantizePartition(double[] coefficients, double[] floor, int start, byte[] coarse, byte[] fine) {
+        double largest = 0;
+        for (int index = start; index < start + PARTITION_SIZE; index++) {
+            largest = Math.max(largest, Math.abs(coefficients[index] / floor[index]));
+        }
+
+        if (largest < 0.5)
+            return SILENT_CLASS;
+
+        boolean needsCoarse = largest >= FINE_LIMIT + 0.5;
+        for (int index = start; index < start + PARTITION_SIZE; index++) {
+            double target = coefficients[index] / floor[index];
+            int steps = needsCoarse
+                ? (int) Math.clamp(Math.round(target / COARSE_STEP), -COARSE_LIMIT, COARSE_LIMIT)
+                : 0;
+            coarse[index] = (byte) steps;
+            fine[index] = (byte) Math.clamp(Math.round(target - steps * COARSE_STEP), -FINE_LIMIT, FINE_LIMIT);
+        }
+
+        if (needsCoarse)
+            return COARSE_CLASS;
+
+        return largest < SMALL_LIMIT + 0.5 ? SMALL_CLASS : FINE_CLASS;
+    }
+
+    private void buildCodebooks() {
+        floorBook = VorbisCodebook.scalar(weights(floorCounts));
+        classBook = VorbisCodebook.scalar(weights(classCounts));
+        smallBook = VorbisCodebook.vector(SMALL_DIMENSIONS, -SMALL_LIMIT, 1, 2 * SMALL_LIMIT + 1,
+            weights(smallCounts));
+        fineBook = VorbisCodebook.vector(FINE_DIMENSIONS, -FINE_LIMIT, 1, 2 * FINE_LIMIT + 1, weights(fineCounts));
+        coarseBook = VorbisCodebook.vector(1, -COARSE_LIMIT * COARSE_STEP, COARSE_STEP, 2 * COARSE_LIMIT + 1,
+            weights(coarseCounts));
+    }
+
+    private static double[] weights(long[] counts) {
+        double[] weights = new double[counts.length];
+        for (int index = 0; index < counts.length; index++) {
+            weights[index] = counts[index] + 1e-3;
+        }
+
+        return weights;
+    }
+
+    private static int smallEntry(byte[] values, int start) {
+        int entry = 0;
+        for (int dimension = SMALL_DIMENSIONS - 1; dimension >= 0; dimension--) {
+            entry = entry * (2 * SMALL_LIMIT + 1) + values[start + dimension] + SMALL_LIMIT;
+        }
+
+        return entry;
+    }
+
+    private static int fineEntry(byte[] values, int start) {
+        return values[start] + FINE_LIMIT + (values[start + 1] + FINE_LIMIT) * (2 * FINE_LIMIT + 1);
+    }
+
+    private static int pow(int base, int exponent) {
+        int result = 1;
+        for (int index = 0; index < exponent; index++) {
+            result *= base;
+        }
+
+        return result;
     }
 
     private byte[] identificationHeader(int sampleRate) {
@@ -185,11 +382,12 @@ public final class VorbisEncoder {
         writer.write(5, 8);
         writer.writeString("vorbis");
 
-        writer.write(4 - 1, 8);
+        writer.write(5 - 1, 8);
         floorBook.writeHeader(writer);
         classBook.writeHeader(writer);
-        coarseBook.writeHeader(writer);
+        smallBook.writeHeader(writer);
         fineBook.writeHeader(writer);
+        coarseBook.writeHeader(writer);
 
         writer.write(0, 6);
         writer.write(0, 16);
@@ -216,17 +414,19 @@ public final class VorbisEncoder {
         writer.write(0, 24);
         writer.write(HALF_BLOCK, 24);
         writer.write(PARTITION_SIZE - 1, 24);
-        writer.write(3 - 1, 6);
+        writer.write(CLASSES - 1, 6);
         writer.write(1, 8);
-        int[] cascades = {0b00, 0b10, 0b11};
+        // Pass 0 holds the coarse book, pass 1 the small or fine book.
+        int[] cascades = {0b00, 0b10, 0b10, 0b11};
 
         for (int cascade : cascades) {
             writer.write(cascade, 3);
             writer.write(0, 1);
         }
 
-        writer.write(3, 8);
         writer.write(2, 8);
+        writer.write(3, 8);
+        writer.write(4, 8);
         writer.write(3, 8);
 
         writer.write(0, 6);
@@ -248,26 +448,17 @@ public final class VorbisEncoder {
         return writer.toByteArray();
     }
 
-    private byte[] audioPacket(double[] coefficients) {
+    private byte[] audioPacket(QuantizedBlock block) {
         var writer = new VorbisBitWriter();
         writer.write(0, 1);
         writer.write(1, 1);
         writer.write(1, 1);
-
-        double peak = 0;
-        for (double coefficient : coefficients) {
-            peak = Math.max(peak, Math.abs(coefficient));
-        }
-
-        if (peak < MINIMUM_FLOOR / 2) {
+        if (block == QuantizedBlock.SILENT) {
             writer.write(0, 1);
             return writer.toByteArray();
         }
 
-        int[] coded = new int[FLOOR_POINTS.length];
-        int[] finalValues = new int[FLOOR_POINTS.length];
-        boolean[] vertices = new boolean[FLOOR_POINTS.length];
-        chooseFloor(coefficients, coded, finalValues, vertices);
+        int[] coded = block.floor();
         writer.write(1, 1);
         writer.write(coded[0], 7);
         writer.write(coded[1], 7);
@@ -275,49 +466,60 @@ public final class VorbisEncoder {
             floorBook.writeEntry(writer, coded[point]);
         }
 
-        double[] floor = renderFloor(finalValues, vertices);
-        int[] classes = new int[PARTITIONS];
-        int[] coarse = new int[HALF_BLOCK];
-        int[] fine = new int[HALF_BLOCK];
-        quantize(coefficients, floor, classes, coarse, fine);
+        byte[] classes = block.classes();
         for (int partition = 0; partition < PARTITIONS; partition++) {
             classBook.writeEntry(writer, classes[partition]);
-            if (classes[partition] != 2)
+            if (classes[partition] != COARSE_CLASS)
                 continue;
 
             for (int index = partition * PARTITION_SIZE; index < (partition + 1) * PARTITION_SIZE; index++) {
-                coarseBook.writeEntry(writer, coarseBook.entryFor(coarse[index]));
+                coarseBook.writeEntry(writer, block.coarse()[index] + COARSE_LIMIT);
             }
         }
 
         for (int partition = 0; partition < PARTITIONS; partition++) {
-            if (classes[partition] == 0)
-                continue;
-
-            for (int index = partition * PARTITION_SIZE; index < (partition + 1) * PARTITION_SIZE; index += 2) {
-                fineBook.writeEntry(writer, fineBook.entryFor(fine[index], fine[index + 1]));
+            int start = partition * PARTITION_SIZE;
+            if (classes[partition] == SMALL_CLASS) {
+                for (int index = start; index < start + PARTITION_SIZE; index += SMALL_DIMENSIONS) {
+                    smallBook.writeEntry(writer, smallEntry(block.fine(), index));
+                }
+            } else if (classes[partition] != SILENT_CLASS) {
+                for (int index = start; index < start + PARTITION_SIZE; index += FINE_DIMENSIONS) {
+                    fineBook.writeEntry(writer, fineEntry(block.fine(), index));
+                }
             }
         }
 
         return writer.toByteArray();
     }
 
-    private void chooseFloor(double[] coefficients, int[] coded, int[] finalValues, boolean[] vertices) {
+    private void chooseFloor(
+        double[] coefficients,
+        double[] allowedNoise,
+        int[] coded,
+        int[] finalValues,
+        boolean[] vertices
+    ) {
         int[] desired = new int[FLOOR_POINTS.length];
         for (int sortedIndex = 0; sortedIndex < SORTED_POINTS.length; sortedIndex++) {
             int point = SORTED_POINTS[sortedIndex];
-            // Each point covers the bins up to both neighboring points, so a peak between two points lies under
-            // both ends of the floor segment drawn across it.
+            // Each point covers the bins up to both neighboring points, so every bin lies under both ends of the
+            // floor segment drawn across it.
             int from = sortedIndex == 0 ? 0 : FLOOR_POINTS[SORTED_POINTS[sortedIndex - 1]];
             int to = sortedIndex == SORTED_POINTS.length - 1
                 ? HALF_BLOCK
                 : FLOOR_POINTS[SORTED_POINTS[sortedIndex + 1]] + 1;
-            double envelope = 0;
+            double largest = 0;
+            double quietest = Double.MAX_VALUE;
             for (int index = from; index < Math.min(to, HALF_BLOCK); index++) {
-                envelope = Math.max(envelope, Math.abs(coefficients[index]));
+                largest = Math.max(largest, Math.abs(coefficients[index]));
+                quietest = Math.min(quietest, allowedNoise[index]);
             }
 
-            desired[point] = floorValueFor(Math.max(envelope * floorRatio, MINIMUM_FLOOR));
+            // A rounding step of s adds noise with power s^2 / 12.
+
+            double step = Math.sqrt(12 * quietest);
+            desired[point] = floorValueFor(Math.max(Math.max(step, largest / LARGEST_RESIDUE), MINIMUM_FLOOR));
         }
 
         coded[0] = desired[0];
@@ -349,35 +551,6 @@ public final class VorbisEncoder {
                 vertices[low] = true;
                 vertices[high] = true;
                 vertices[point] = true;
-            }
-        }
-    }
-
-    private void quantize(double[] coefficients, double[] floor, int[] classes, int[] coarse, int[] fine) {
-        for (int partition = 0; partition < PARTITIONS; partition++) {
-            int start = partition * PARTITION_SIZE;
-            double largest = 0;
-            for (int index = start; index < start + PARTITION_SIZE; index++) {
-                largest = Math.max(largest, Math.abs(coefficients[index] / floor[index]));
-            }
-
-            if (largest < 0.5) {
-                classes[partition] = 0;
-                continue;
-            }
-
-            boolean needsCoarse = largest >= FINE_LIMIT + 0.5;
-            classes[partition] = needsCoarse ? 2 : 1;
-            for (int index = start; index < start + PARTITION_SIZE; index++) {
-                double target = coefficients[index] / floor[index];
-                int coarseValue = 0;
-                if (needsCoarse) {
-                    int steps = (int) Math.clamp(Math.round(target / COARSE_STEP), -COARSE_LIMIT, COARSE_LIMIT);
-                    coarseValue = steps * COARSE_STEP;
-                }
-
-                coarse[index] = coarseValue;
-                fine[index] = (int) Math.clamp(Math.round(target - coarseValue), -FINE_LIMIT, FINE_LIMIT);
             }
         }
     }
@@ -452,15 +625,6 @@ public final class VorbisEncoder {
         return (int) Math.clamp(Math.round(index / FLOOR_MULTIPLIER), 0, FLOOR_RANGE - 1);
     }
 
-    private static double[] laplacianWeights(int limit, double falloff) {
-        double[] weights = new double[limit * 2 + 1];
-        for (int index = 0; index < weights.length; index++) {
-            weights[index] = Math.exp(-falloff * Math.abs(index - limit));
-        }
-
-        return weights;
-    }
-
     private static double[] createFloorTable() {
         // The Vorbis floor 1 table is geometric, from 1.0649863e-07 at index 0 to 1.0 at index 255.
         double[] table = new double[256];
@@ -502,5 +666,9 @@ public final class VorbisEncoder {
         }
 
         return result;
+    }
+
+    private record QuantizedBlock(int[] floor, byte[] classes, byte[] coarse, byte[] fine) {
+        private static final QuantizedBlock SILENT = new QuantizedBlock(null, null, null, null);
     }
 }

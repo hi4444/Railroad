@@ -41,30 +41,21 @@ public final class VorbisCodebook {
 
     /**
      * Creates a vector book whose entries are every combination of {@code values} evenly spaced integers in each of
-     * {@code dimensions} positions. Dimension zero varies fastest.
+     * {@code dimensions} positions, dimension zero varying fastest. Entry weights are usually symbol counts gathered
+     * from the audio being encoded.
      *
      * @param dimensions the vector length
      * @param minimum the smallest value
      * @param delta the spacing between values
-     * @param valueWeights how likely each value is in one position; its length is the number of values
+     * @param values the number of values in each position
+     * @param entryWeights how likely each entry is; {@code values ^ dimensions} entries
      * @return the codebook
      */
-    public static VorbisCodebook lattice(int dimensions, int minimum, int delta, double[] valueWeights) {
-        int values = valueWeights.length;
-        int entries = (int) Math.pow(values, dimensions);
-        double[] weights = new double[entries];
-        for (int entry = 0; entry < entries; entry++) {
-            double weight = 1;
-            int remaining = entry;
-            for (int dimension = 0; dimension < dimensions; dimension++) {
-                weight *= valueWeights[remaining % values];
-                remaining /= values;
-            }
+    public static VorbisCodebook vector(int dimensions, int minimum, int delta, int values, double[] entryWeights) {
+        if (entryWeights.length != (int) Math.pow(values, dimensions))
+            throw new IllegalArgumentException("Expected " + (int) Math.pow(values, dimensions) + " weights");
 
-            weights[entry] = weight;
-        }
-
-        return new VorbisCodebook(dimensions, huffmanLengths(weights), values, minimum, delta);
+        return new VorbisCodebook(dimensions, huffmanLengths(entryWeights), values, minimum, delta);
     }
 
     /**
