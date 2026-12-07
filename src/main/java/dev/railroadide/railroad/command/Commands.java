@@ -834,6 +834,18 @@ public final class Commands {
         "railroad:create_music_sequence", "railroad.command.create_music_sequence",
         t -> t.create(FileCreateType.MUSIC_SEQUENCE), List.of());
     /**
+     * Invokes the create Java package action on the supplied target.
+     */
+    public static final Command<ExplorerTarget> CREATE_PACKAGE = registerProjectExplorerCommand(
+        "railroad:create_package", "railroad.command.create_package", t -> t.create(FileCreateType.PACKAGE),
+        List.of());
+    /**
+     * Invokes the create Minecraft resource action on the supplied target.
+     */
+    public static final Command<ExplorerTarget> CREATE_MINECRAFT_RESOURCE = registerProjectExplorerCommand(
+        "railroad:create_minecraft_resource", "railroad.command.create_minecraft_resource",
+        t -> t.create(FileCreateType.MINECRAFT_RESOURCE), List.of());
+    /**
      * Invokes the expand explorer action on the supplied target.
      */
     public static final Command<ExplorerTarget> EXPAND_EXPLORER = registerProjectExplorerCommand(

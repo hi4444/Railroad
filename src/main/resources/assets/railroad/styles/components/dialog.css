@@ -1,5 +1,17 @@
 .create-file-dialog {
-    -fx-padding: 30px;
-    -fx-hgap: 5px;
-    -fx-vgap: 10px;
+    -fx-spacing: 6px;
+    -fx-pref-width: 400px;
+}
+
+.create-file-dialog .label {
+    -fx-text-fill: -color-fg-default;
+}
+
+.create-file-dialog .create-file-dialog-location,
+.create-file-dialog .create-file-dialog-preview {
+    -fx-text-fill: -color-fg-muted;
+}
+
+.create-file-dialog .create-file-dialog-error {
+    -fx-text-fill: -color-danger-fg;
 }
