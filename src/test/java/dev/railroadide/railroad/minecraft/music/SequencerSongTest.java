@@ -94,4 +94,65 @@ public class SequencerSongTest {
         assertThrows(IllegalArgumentException.class, () -> single.addNote(new SequencerSong.Note(0, 1, 60, 3, 100)));
         assertEquals(60.0 / 140 / 4, sampleSong().secondsPerStep(), 1e-12);
     }
+
+    /**
+     * Only drum synth voices count as percussion; melodic voices and custom sounds keep their note lengths.
+     */
+    @Test
+    public void percussionComesFromTheSynthVoice() {
+        assertTrue(SequencerSong.Instrument.synth(SynthVoice.KICK).isPercussion());
+        assertTrue(SequencerSong.Instrument.synth(SynthVoice.HI_HAT).isPercussion());
+        assertFalse(SequencerSong.Instrument.synth(SynthVoice.ELECTRIC_PIANO).isPercussion());
+        assertFalse(SequencerSong.Instrument.sound("Drum loop", "loop.ogg", 60).isPercussion());
+    }
+
+    /**
+     * Loop sections repeat in the arrangement, map steps both ways and may not overlap.
+     */
+    @Test
+    public void loopSectionsRepeat() {
+        var song = new SequencerSong();
+        song.addNote(new SequencerSong.Note(0, 1, 60, 0, 100));
+        song.addNote(new SequencerSong.Note(15, 1, 60, 0, 100));
+        assertTrue(song.addLoop(new SequencerSong.Loop(4, 8, 3)));
+        assertFalse(song.addLoop(new SequencerSong.Loop(6, 10, 2)));
+        assertEquals(16, song.lengthInSteps());
+        assertEquals(16 + 2 * 4, song.playedLengthInSteps());
+        assertEquals(3, song.arrangement().stream().filter(segment -> segment.start() == 4).count());
+        assertEquals(5, song.playedStep(5));
+        assertEquals(17, song.playedStep(9));
+        assertEquals(5, song.songStep(9));
+        assertEquals(5, song.songStep(13));
+        assertEquals(9, song.songStep(17));
+        SequencerSong.Loop loop = song.loops().getFirst();
+        assertTrue(song.replaceLoop(loop, loop.withTimes(2)));
+        assertEquals(16 + 4, song.playedLengthInSteps());
+        assertTrue(song.addLoop(new SequencerSong.Loop(20, 24, 2)));
+        assertEquals(24, song.lengthInSteps());
+        assertThrows(IllegalArgumentException.class, () -> new SequencerSong.Loop(4, 4, 2));
+        assertThrows(IllegalArgumentException.class,
+            () -> new SequencerSong.Loop(0, 4, SequencerSong.Loop.MAXIMUM_TIMES + 1));
+    }
+
+    /**
+     * Bends, effects and loops are saved, and files from the first format version still load.
+     */
+    @Test
+    public void bendsEffectsAndLoopsAreSaved() throws IOException {
+        SequencerSong song = sampleSong();
+        song.addNote(new SequencerSong.Note(20, 2, 62, 0, 80, -3));
+        song.setInstrument(0, song.instruments().getFirst().withEffects(new SequencerSong.Effects(30, 40, 70, 10)));
+        song.addLoop(new SequencerSong.Loop(0, 8, 4));
+        SequencerSong loaded = SequencerSongFormat.parse(SequencerSongFormat.toJson(song));
+        assertEquals(new SequencerSong.Effects(30, 40, 70, 10), loaded.instruments().getFirst().effects());
+        assertEquals(-3, loaded.noteAt(20, 62).bend());
+        assertEquals(song.loops(), loaded.loops());
+        SequencerSong old = SequencerSongFormat
+            .parse("{\"format\": 1, \"instruments\": [{\"voice\": \"sine\"}], \"notes\": [[0, 4, 60, 0, 90]]}");
+        assertEquals(0, old.notes().getFirst().bend());
+        assertTrue(old.instruments().getFirst().effects().isNone());
+        assertThrows(IllegalArgumentException.class,
+            () -> new SequencerSong.Note(0, 1, 60, 0, 100, SequencerSong.Note.MAXIMUM_BEND + 1));
+        assertEquals(SequencerSong.Note.MAXIMUM_BEND, new SequencerSong.Note(0, 1, 60, 0, 100).withBend(99).bend());
+    }
 }

@@ -26,7 +26,7 @@ public final class SequencerSongFormat {
     /**
      * The format version written to files.
      */
-    public static final int VERSION = 1;
+    public static final int VERSION = 2;
 
     private SequencerSongFormat() {
     }
@@ -63,7 +63,7 @@ public final class SequencerSongFormat {
             song.setTitle(string(root, "title", ""));
             song.setBeatsPerMinute(root.has("bpm") ? root.get("bpm").getAsDouble() : 120);
             song.setBeatsPerBar(root.has("beatsPerBar") ? root.get("beatsPerBar").getAsInt() : 4);
-            List<SequencerSong.Instrument> instruments = new ArrayList<SequencerSong.Instrument>();
+            List<SequencerSong.Instrument> instruments = new ArrayList<>();
             for (JsonElement element : array(root, "instruments")) {
                 instruments.add(readInstrument(element.getAsJsonObject()));
             }
@@ -77,8 +77,17 @@ public final class SequencerSongFormat {
 
             for (JsonElement element : array(root, "notes")) {
                 JsonArray note = element.getAsJsonArray();
+                int velocity = note.size() > 4 ? note.get(4).getAsInt() : 100;
+                int bend = note.size() > 5 ? note.get(5).getAsInt() : 0;
                 song.addNote(new SequencerSong.Note(note.get(0).getAsInt(), note.get(1).getAsInt(),
-                    note.get(2).getAsInt(), note.get(3).getAsInt(), note.size() > 4 ? note.get(4).getAsInt() : 100));
+                    note.get(2).getAsInt(), note.get(3).getAsInt(), velocity, bend));
+            }
+
+            for (JsonElement element : array(root, "loops")) {
+                JsonArray loop = element.getAsJsonArray();
+                if (!song.addLoop(
+                    new SequencerSong.Loop(loop.get(0).getAsInt(), loop.get(1).getAsInt(), loop.get(2).getAsInt())))
+                    throw new IllegalArgumentException("Loop sections overlap");
             }
         } catch (JsonParseException | IllegalStateException | IllegalArgumentException
             | IndexOutOfBoundsException | UnsupportedOperationException exception) {
@@ -118,6 +127,8 @@ public final class SequencerSongFormat {
             if (instrument.isCustomSound()) {
                 object.addProperty("sound", instrument.soundFile());
                 object.addProperty("rootPitch", instrument.rootPitch());
+            } else if (instrument.isSampled()) {
+                object.addProperty("sampled", instrument.sampled().name().toLowerCase(Locale.ROOT));
             } else {
                 object.addProperty("voice", instrument.voice().name().toLowerCase(Locale.ROOT));
             }
@@ -127,10 +138,32 @@ public final class SequencerSongFormat {
                 object.addProperty("muted", true);
             }
 
+            if (!instrument.effects().isNone()) {
+                var effects = new JsonObject();
+                effects.addProperty("echo", instrument.effects().echo());
+                effects.addProperty("reverb", instrument.effects().reverb());
+                effects.addProperty("brightness", instrument.effects().brightness());
+                effects.addProperty("drive", instrument.effects().drive());
+                object.add("effects", effects);
+            }
+
             instruments.add(object);
         }
 
         root.add("instruments", instruments);
+        if (!song.loops().isEmpty()) {
+            JsonArray loops = new JsonArray();
+            for (SequencerSong.Loop loop : song.loops()) {
+                JsonArray entry = new JsonArray();
+                entry.add(loop.start());
+                entry.add(loop.end());
+                entry.add(loop.times());
+                loops.add(entry);
+            }
+
+            root.add("loops", loops);
+        }
+
         root.add("notes", new JsonArray());
         String header = new GsonBuilder().setPrettyPrinting().create().toJson(root);
         var notes = new StringBuilder();
@@ -140,7 +173,12 @@ public final class SequencerSongFormat {
             SequencerSong.Note note = sorted.get(index);
             notes.append(index == 0 ? "\n    " : ",\n    ").append('[').append(note.step()).append(", ")
                 .append(note.length()).append(", ").append(note.pitch()).append(", ").append(note.instrument())
-                .append(", ").append(note.velocity()).append(']');
+                .append(", ").append(note.velocity());
+            if (note.bend() != 0) {
+                notes.append(", ").append(note.bend());
+            }
+
+            notes.append(']');
         }
 
         if (!sorted.isEmpty()) {
@@ -154,14 +192,31 @@ public final class SequencerSongFormat {
         String name = string(object, "name", "Instrument");
         int volume = object.has("volume") ? object.get("volume").getAsInt() : 80;
         boolean muted = object.has("muted") && object.get("muted").getAsBoolean();
+        SequencerSong.Effects effects = readEffects(
+            object.has("effects") ? object.getAsJsonObject("effects") : new JsonObject());
         if (object.has("sound")) {
             int rootPitch = object.has("rootPitch") ? object.get("rootPitch").getAsInt() : 60;
-            return new SequencerSong.Instrument(name, null, object.get("sound").getAsString(), rootPitch, volume,
-                muted);
+            return new SequencerSong.Instrument(name, null, object.get("sound").getAsString(), rootPitch, volume, muted,
+                effects);
+        }
+
+        if (object.has("sampled")) {
+            var sampled = SampledInstrument.valueOf(object.get("sampled").getAsString().toUpperCase(Locale.ROOT));
+            return new SequencerSong.Instrument(name, null, null, 60, volume, muted, effects, sampled);
         }
 
         var voice = SynthVoice.valueOf(string(object, "voice", "electric_piano").toUpperCase(Locale.ROOT));
-        return new SequencerSong.Instrument(name, voice, null, 60, volume, muted);
+        return new SequencerSong.Instrument(name, voice, null, 60, volume, muted, effects);
+    }
+
+    private static SequencerSong.Effects readEffects(JsonObject object) {
+        SequencerSong.Effects none = SequencerSong.Effects.NONE;
+        return new SequencerSong.Effects(integer(object, "echo", none.echo()), integer(object, "reverb", none.reverb()),
+            integer(object, "brightness", none.brightness()), integer(object, "drive", none.drive()));
+    }
+
+    private static int integer(JsonObject object, String key, int fallback) {
+        return object.has(key) ? object.get(key).getAsInt() : fallback;
     }
 
     private static String string(JsonObject object, String key, String fallback) {

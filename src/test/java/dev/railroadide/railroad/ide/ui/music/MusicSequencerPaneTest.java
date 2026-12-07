@@ -115,6 +115,25 @@ public class MusicSequencerPaneTest {
         assertEquals(1, SequencerSongFormat.read(renamed).notes().size());
     }
 
+    /**
+     * Closing the editor after its file was deleted leaves the file deleted instead of writing it back.
+     */
+    @Test
+    public void deletedFilesAreNotRecreated(@TempDir Path directory) throws Exception {
+        Path file = directory.resolve("gone.music.json");
+        Files.writeString(file, "");
+        onFxThread(() -> {
+            var pane = new MusicSequencerPane(file);
+            pane.getSong().addNote(new SequencerSong.Note(0, 1, 60, 0, 100));
+            pane.edited();
+            Files.delete(file);
+            pane.close();
+            return null;
+        });
+
+        assertFalse(Files.exists(file));
+    }
+
     private static <T> T onFxThread(Callable<T> action) throws Exception {
         var task = new FutureTask<>(action);
         Platform.runLater(task);

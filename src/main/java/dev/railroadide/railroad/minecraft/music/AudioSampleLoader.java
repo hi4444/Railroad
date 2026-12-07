@@ -35,8 +35,20 @@ public final class AudioSampleLoader {
      * @throws IOException if the file cannot be read or decoded
      */
     public static float[] load(Path file, int sampleRate) throws IOException {
-        byte[] data = Files.readAllBytes(file);
-        String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
+        return load(Files.readAllBytes(file), file.getFileName().toString(), sampleRate);
+    }
+
+    /**
+     * Decodes sound data.
+     *
+     * @param data the file contents
+     * @param fileName the file name, whose extension tells the format
+     * @param sampleRate the rate to convert to
+     * @return mono samples between -1 and 1
+     * @throws IOException if the data cannot be decoded
+     */
+    public static float[] load(byte[] data, String fileName, int sampleRate) throws IOException {
+        String name = fileName.toLowerCase(Locale.ROOT);
         if (name.endsWith(".ogg")) {
             var decoded = OggVorbisDecoder.decode(data);
             return resample(decoded.samples(), decoded.sampleRate(), sampleRate);
@@ -64,7 +76,7 @@ public final class AudioSampleLoader {
                 return resample(mono, Math.round(sourceFormat.getSampleRate()), sampleRate);
             }
         } catch (UnsupportedAudioFileException | IllegalArgumentException exception) {
-            throw new IOException("Unsupported sound file " + file.getFileName()
+            throw new IOException("Unsupported sound file " + fileName
                 + ". Use an .ogg, .wav, .aiff or .au file.", exception);
         }
     }

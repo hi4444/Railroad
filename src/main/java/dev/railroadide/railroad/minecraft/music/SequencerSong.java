@@ -23,6 +23,7 @@ public final class SequencerSong {
 
     private final List<Instrument> instruments = new ArrayList<>();
     private final List<Note> notes = new ArrayList<>();
+    private final List<Loop> loops = new ArrayList<>();
     private String title = "";
     private double beatsPerMinute = 120;
     private int beatsPerBar = 4;
@@ -144,12 +145,152 @@ public final class SequencerSong {
     }
 
     /**
-     * Returns the song length: the end of the last note.
+     * Returns the song length: the end of the last note or loop section.
      *
      * @return the length in steps, zero for an empty song
      */
     public int lengthInSteps() {
-        return notes.stream().mapToInt(Note::end).max().orElse(0);
+        int notesEnd = notes.stream().mapToInt(Note::end).max().orElse(0);
+        return Math.max(notesEnd, loops.stream().mapToInt(Loop::end).max().orElse(0));
+    }
+
+    /**
+     * Returns the loop sections, ordered by start.
+     *
+     * @return an unmodifiable view of the loop sections
+     */
+    public List<Loop> loops() {
+        return Collections.unmodifiableList(loops);
+    }
+
+    /**
+     * Adds a loop section unless it overlaps another one.
+     *
+     * @param loop the loop section
+     * @return whether the section was added
+     */
+    public boolean addLoop(Loop loop) {
+        Objects.requireNonNull(loop);
+        if (loops.stream().anyMatch(existing -> existing.overlaps(loop)))
+            return false;
+
+        loops.add(loop);
+        loops.sort(Comparator.comparingInt(Loop::start));
+        return true;
+    }
+
+    /**
+     * Replaces a loop section, for example to change how often it plays.
+     *
+     * @param oldLoop the section to replace
+     * @param newLoop the replacement
+     * @return whether the section was replaced; false when it is missing or the replacement overlaps another section
+     */
+    public boolean replaceLoop(Loop oldLoop, Loop newLoop) {
+        Objects.requireNonNull(newLoop);
+        int index = loops.indexOf(oldLoop);
+        if (index < 0 || loops.stream().anyMatch(existing -> !existing.equals(oldLoop) && existing.overlaps(newLoop)))
+            return false;
+
+        loops.set(index, newLoop);
+        loops.sort(Comparator.comparingInt(Loop::start));
+        return true;
+    }
+
+    /**
+     * Removes a loop section.
+     *
+     * @param loop the loop section
+     * @return whether the section was present
+     */
+    public boolean removeLoop(Loop loop) {
+        return loops.remove(loop);
+    }
+
+    /**
+     * Finds the loop section that covers a step.
+     *
+     * @param step the step
+     * @return the section, or null when the step is outside every section
+     */
+    public Loop loopAt(int step) {
+        for (Loop loop : loops) {
+            if (step >= loop.start() && step < loop.end())
+                return loop;
+        }
+
+        return null;
+    }
+
+    /**
+     * Lays the song out as it is heard, with every loop section repeated.
+     *
+     * @return the parts of the song in playing order
+     */
+    public List<Segment> arrangement() {
+        List<Segment> segments = new ArrayList<>();
+        int cursor = 0;
+        int played = 0;
+        for (Loop loop : loops) {
+            if (loop.start() > cursor) {
+                segments.add(new Segment(cursor, loop.start(), played));
+                played += loop.start() - cursor;
+            }
+
+            for (int pass = 0; pass < loop.times(); pass++) {
+                segments.add(new Segment(loop.start(), loop.end(), played));
+                played += loop.length();
+            }
+
+            cursor = loop.end();
+        }
+
+        int end = lengthInSteps();
+        if (end > cursor) {
+            segments.add(new Segment(cursor, end, played));
+        }
+
+        return segments;
+    }
+
+    /**
+     * Returns how long the song plays, counting every repeat of its loop sections.
+     *
+     * @return the played length in steps
+     */
+    public int playedLengthInSteps() {
+        List<Segment> segments = arrangement();
+        return segments.isEmpty() ? 0 : segments.getLast().playedEnd();
+    }
+
+    /**
+     * Converts a step of the song to the moment it is first heard.
+     *
+     * @param step the step in the song
+     * @return the played step
+     */
+    public int playedStep(int step) {
+        for (Segment segment : arrangement()) {
+            if (step >= segment.start() && step < segment.end())
+                return segment.playedStart() + step - segment.start();
+        }
+
+        return playedLengthInSteps() + Math.max(0, step - lengthInSteps());
+    }
+
+    /**
+     * Converts a played moment back to the step of the song being heard.
+     *
+     * @param playedStep the played step
+     * @return the step in the song
+     */
+    public int songStep(int playedStep) {
+        for (Segment segment : arrangement()) {
+            if (playedStep >= segment.playedStart() && playedStep < segment.playedEnd())
+                return segment.start() + playedStep - segment.playedStart();
+        }
+
+        return lengthInSteps() + Math.max(0, playedStep - playedLengthInSteps());
     }
 
     /**
@@ -228,8 +369,14 @@ public final class SequencerSong {
      * @param pitch the MIDI pitch, 0 to 127, 60 for middle C
      * @param instrument the instrument index
      * @param velocity the volume, 1 to 100
+     * @param bend the semitones the pitch glides by while the note is held, {@value #MAXIMUM_BEND} at most either way
      */
-    public record Note(int step, int length, int pitch, int instrument, int velocity) {
+    public record Note(int step, int length, int pitch, int instrument, int velocity, int bend) {
+        /**
+         * The largest bend in semitones, up or down.
+         */
+        public static final int MAXIMUM_BEND = 24;
+
         /**
          * Validates the components.
          *
@@ -238,11 +385,26 @@ public final class SequencerSong {
          * @param pitch the MIDI pitch
          * @param instrument the instrument index
          * @param velocity the volume
+         * @param bend the bend in semitones
          */
         public Note {
-            if (step < 0 || length < 1 || pitch < 0 || pitch > 127 || instrument < 0 || velocity < 1 || velocity > 100)
+            if (step < 0 || length < 1 || pitch < 0 || pitch > 127 || instrument < 0 || velocity < 1 || velocity > 100
+                || Math.abs(bend) > MAXIMUM_BEND)
                 throw new IllegalArgumentException("Invalid note: step " + step + ", length " + length + ", pitch "
-                    + pitch + ", instrument " + instrument + ", velocity " + velocity);
+                    + pitch + ", instrument " + instrument + ", velocity " + velocity + ", bend " + bend);
+        }
+
+        /**
+         * Creates a note without a bend.
+         *
+         * @param step the first step
+         * @param length the number of steps
+         * @param pitch the MIDI pitch
+         * @param instrument the instrument index
+         * @param velocity the volume
+         */
+        public Note(int step, int length, int pitch, int instrument, int velocity) {
+            this(step, length, pitch, instrument, velocity, 0);
         }
 
         /**
@@ -261,19 +423,54 @@ public final class SequencerSong {
          * @return the changed note
          */
         public Note withInstrument(int newInstrument) {
-            return new Note(step, length, pitch, newInstrument, velocity);
+            return new Note(step, length, pitch, newInstrument, velocity, bend);
+        }
+
+        /**
+         * Returns a copy held for another number of steps.
+         *
+         * @param newLength the length in steps
+         * @return the changed note
+         */
+        public Note withLength(int newLength) {
+            return new Note(step, newLength, pitch, instrument, velocity, bend);
+        }
+
+        /**
+         * Returns a copy moved in time and pitch.
+         *
+         * @param steps the steps to move by
+         * @param semitones the semitones to move by
+         * @return the moved note
+         */
+        public Note shifted(int steps, int semitones) {
+            return new Note(step + steps, length, pitch + semitones, instrument, velocity, bend);
+        }
+
+        /**
+         * Returns a copy with another bend, limited to {@value #MAXIMUM_BEND} semitones either way.
+         *
+         * @param newBend the bend in semitones
+         * @return the changed note
+         */
+        public Note withBend(int newBend) {
+            return new Note(step, length, pitch, instrument, velocity,
+                Math.clamp(newBend, -MAXIMUM_BEND, MAXIMUM_BEND));
         }
     }
 
     /**
-     * An instrument: either a built-in synth voice or a custom sound file pitched across the keyboard.
+     * An instrument: a built-in synth voice, a recorded instrument that ships with Railroad, or a custom sound file
+     * pitched across the keyboard. Exactly one of the three sources is set.
      *
      * @param name the name shown for the instrument
-     * @param voice the synth voice, or null for a custom sound
-     * @param soundFile the custom sound file, relative to the song file when possible, or null for a synth voice
+     * @param voice the synth voice, or null for another source
+     * @param soundFile the custom sound file, relative to the song file when possible, or null for another source
      * @param rootPitch the MIDI pitch at which the custom sound plays unchanged
      * @param volume the instrument volume, 0 to 100
      * @param muted whether the instrument is left out of playback and export
+     * @param effects the effects applied to everything the instrument plays
+     * @param sampled the recorded instrument, or null for another source
      */
     public record Instrument(
         String name,
@@ -281,7 +478,9 @@ public final class SequencerSong {
         String soundFile,
         int rootPitch,
         int volume,
-        boolean muted
+        boolean muted,
+        Effects effects,
+        SampledInstrument sampled
     ) {
         /**
          * Validates the components.
@@ -292,14 +491,56 @@ public final class SequencerSong {
          * @param rootPitch the root pitch
          * @param volume the volume
          * @param muted whether the instrument is muted
+         * @param effects the effects
+         * @param sampled the recorded instrument
          */
         public Instrument {
             Objects.requireNonNull(name, "name");
-            if ((voice == null) == (soundFile == null))
-                throw new IllegalArgumentException("An instrument needs either a synth voice or a sound file");
+            Objects.requireNonNull(effects, "effects");
+            int sources = (voice == null ? 0 : 1) + (soundFile == null ? 0 : 1) + (sampled == null ? 0 : 1);
+            if (sources != 1)
+                throw new IllegalArgumentException(
+                    "An instrument needs exactly one of a synth voice, a recorded instrument or a sound file");
 
             rootPitch = Math.clamp(rootPitch, 0, 127);
             volume = Math.clamp(volume, 0, 100);
+        }
+
+        /**
+         * Creates an instrument without effects.
+         *
+         * @param name the name
+         * @param voice the synth voice, or null for a custom sound
+         * @param soundFile the custom sound file, or null for a synth voice
+         * @param rootPitch the root pitch
+         * @param volume the volume
+         * @param muted whether the instrument is muted
+         */
+        public Instrument(String name, SynthVoice voice, String soundFile, int rootPitch, int volume, boolean muted) {
+            this(name, voice, soundFile, rootPitch, volume, muted, Effects.NONE, null);
+        }
+
+        /**
+         * Creates a synth or custom sound instrument with effects.
+         *
+         * @param name the name
+         * @param voice the synth voice, or null for a custom sound
+         * @param soundFile the custom sound file, or null for a synth voice
+         * @param rootPitch the root pitch
+         * @param volume the volume
+         * @param muted whether the instrument is muted
+         * @param effects the effects
+         */
+        public Instrument(
+            String name,
+            SynthVoice voice,
+            String soundFile,
+            int rootPitch,
+            int volume,
+            boolean muted,
+            Effects effects
+        ) {
+            this(name, voice, soundFile, rootPitch, volume, muted, effects, null);
         }
 
         /**
@@ -310,6 +551,16 @@ public final class SequencerSong {
          */
         public static Instrument synth(SynthVoice voice) {
             return new Instrument(voice.displayName(), voice, null, 60, 80, false);
+        }
+
+        /**
+         * Creates a full-volume instrument that plays a recorded instrument.
+         *
+         * @param sampled the recorded instrument
+         * @return the instrument
+         */
+        public static Instrument sampled(SampledInstrument sampled) {
+            return new Instrument(sampled.displayName(), null, null, 60, 80, false, Effects.NONE, sampled);
         }
 
         /**
@@ -334,6 +585,24 @@ public final class SequencerSong {
         }
 
         /**
+         * Tells whether the instrument plays a recorded instrument that ships with Railroad.
+         *
+         * @return whether the instrument is sampled
+         */
+        public boolean isSampled() {
+            return sampled != null;
+        }
+
+        /**
+         * Tells whether the instrument is a drum that plays its whole hit whatever the note length.
+         *
+         * @return whether the instrument uses a percussion synth voice
+         */
+        public boolean isPercussion() {
+            return voice != null && voice.isPercussion();
+        }
+
+        /**
          * Returns a copy with other settings.
          *
          * @param newName the name
@@ -343,7 +612,130 @@ public final class SequencerSong {
          * @return the changed instrument
          */
         public Instrument withSettings(String newName, int newVolume, boolean newMuted, int newRootPitch) {
-            return new Instrument(newName, voice, soundFile, newRootPitch, newVolume, newMuted);
+            return new Instrument(newName, voice, soundFile, newRootPitch, newVolume, newMuted, effects, sampled);
+        }
+
+        /**
+         * Returns a copy with other effects.
+         *
+         * @param newEffects the effects
+         * @return the changed instrument
+         */
+        public Instrument withEffects(Effects newEffects) {
+            return new Instrument(name, voice, soundFile, rootPitch, volume, muted, newEffects, sampled);
+        }
+    }
+
+    /**
+     * Effects applied to one instrument. Every amount runs from 0 to 100.
+     *
+     * @param echo how loud the tempo-synced echoes are
+     * @param reverb how much room sound is added
+     * @param brightness how much treble is kept; 100 leaves the sound unfiltered
+     * @param drive how hard the sound is overdriven
+     */
+    public record Effects(int echo, int reverb, int brightness, int drive) {
+        /**
+         * No effects.
+         */
+        public static final Effects NONE = new Effects(0, 0, 100, 0);
+
+        /**
+         * Limits every amount to 0 to 100.
+         *
+         * @param echo the echo amount
+         * @param reverb the reverb amount
+         * @param brightness the brightness
+         * @param drive the drive amount
+         */
+        public Effects {
+            echo = Math.clamp(echo, 0, 100);
+            reverb = Math.clamp(reverb, 0, 100);
+            brightness = Math.clamp(brightness, 0, 100);
+            drive = Math.clamp(drive, 0, 100);
+        }
+
+        /**
+         * Tells whether these settings leave the sound unchanged.
+         *
+         * @return whether no effect is active
+         */
+        public boolean isNone() {
+            return equals(NONE);
+        }
+    }
+
+    /**
+     * A section of the song that plays several times in a row before the song continues.
+     *
+     * @param start the first step of the section
+     * @param end the step after the section
+     * @param times how many times the section plays, {@value #MAXIMUM_TIMES} at most
+     */
+    public record Loop(int start, int end, int times) {
+        /**
+         * The most times a section may play.
+         */
+        public static final int MAXIMUM_TIMES = 64;
+
+        /**
+         * Validates the components.
+         *
+         * @param start the first step
+         * @param end the step after the section
+         * @param times how many times the section plays
+         */
+        public Loop {
+            if (start < 0 || end <= start || times < 1 || times > MAXIMUM_TIMES)
+                throw new IllegalArgumentException(
+                    "Invalid loop: start " + start + ", end " + end + ", times " + times);
+        }
+
+        /**
+         * Returns the length of one pass.
+         *
+         * @return the length in steps
+         */
+        public int length() {
+            return end - start;
+        }
+
+        /**
+         * Tells whether two sections share a step.
+         *
+         * @param other the other section
+         * @return whether the sections overlap
+         */
+        public boolean overlaps(Loop other) {
+            return start < other.end && other.start < end;
+        }
+
+        /**
+         * Returns a copy that plays another number of times.
+         *
+         * @param newTimes how many times the section plays
+         * @return the changed section
+         */
+        public Loop withTimes(int newTimes) {
+            return new Loop(start, end, Math.clamp(newTimes, 1, MAXIMUM_TIMES));
+        }
+    }
+
+    /**
+     * One part of the song as it is heard: steps {@code start} to {@code end} played from {@code playedStart}.
+     *
+     * @param start the first step of the song in this part
+     * @param end the step after the part
+     * @param playedStart the played step the part begins at
+     */
+    public record Segment(int start, int end, int playedStart) {
+        /**
+         * Returns the played step after the part.
+         *
+         * @return the played end
+         */
+        public int playedEnd() {
+            return playedStart + end - start;
         }
     }
 }

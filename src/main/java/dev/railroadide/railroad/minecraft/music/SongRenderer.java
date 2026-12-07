@@ -1,13 +1,17 @@
 package dev.railroadide.railroad.minecraft.music;
 
+import dev.railroadide.railroad.AppResources;
+
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Renders a {@link SequencerSong} to mono samples. Custom sounds are loaded once and kept for later renders.
+ * Renders a {@link SequencerSong} to mono samples, playing loop sections as often as they repeat. Custom sounds are
+ * loaded once and kept for later renders; a renderer may be used from several threads.
  */
 public final class SongRenderer {
     /**
@@ -21,6 +25,7 @@ public final class SongRenderer {
 
     private static final double NOTE_GAIN = 0.35;
     private static final double SAMPLE_RELEASE_SECONDS = 0.04;
+    private static final Map<String, float[]> RECORDINGS = new HashMap<>();
 
     private final Path baseDirectory;
     private final Map<Path, float[]> sounds = new HashMap<>();
@@ -35,7 +40,8 @@ public final class SongRenderer {
     }
 
     /**
-     * Renders the whole song, skipping muted instruments. The result is scaled down if it would clip.
+     * Renders the whole song as it is heard, repeating loop sections and skipping muted instruments. Each instrument
+     * gets its own effects before the mix, and the result is scaled down if it would clip.
      *
      * @param song the song
      * @return mono samples at {@value #SAMPLE_RATE} hertz
@@ -43,26 +49,96 @@ public final class SongRenderer {
      */
     public float[] render(SequencerSong song) throws IOException {
         double secondsPerStep = song.secondsPerStep();
-        float[] rendered = new float[(int) Math.ceil(song.lengthInSteps() * secondsPerStep * SAMPLE_RATE)];
-        for (SequencerSong.Note note : song.notes()) {
-            SequencerSong.Instrument instrument = song.instruments().get(note.instrument());
-            if (instrument.muted() || instrument.volume() == 0)
-                continue;
+        int length = (int) Math.ceil(song.playedLengthInSteps() * secondsPerStep * SAMPLE_RATE);
+        float[][] buses = new float[song.instruments().size()][];
+        for (SequencerSong.Segment segment : song.arrangement()) {
+            for (SequencerSong.Note note : song.notes()) {
+                if (note.step() < segment.start() || note.step() >= segment.end())
+                    continue;
 
-            float[] sound = renderNote(instrument, note.pitch(), note.length() * secondsPerStep);
-            double gain = NOTE_GAIN * instrument.volume() / 100.0 * note.velocity() / 100.0;
-            int start = (int) Math.round(note.step() * secondsPerStep * SAMPLE_RATE);
-            if (start + sound.length > rendered.length) {
-                rendered = Arrays.copyOf(rendered, start + sound.length);
-            }
+                SequencerSong.Instrument instrument = song.instruments().get(note.instrument());
+                if (instrument.muted() || instrument.volume() == 0)
+                    continue;
 
-            for (int index = 0; index < sound.length; index++) {
-                rendered[start + index] += (float) (sound[index] * gain);
+                float[] sound = renderNote(instrument, note.pitch(), note.bend(), note.length() * secondsPerStep);
+                double gain = NOTE_GAIN * instrument.volume() / 100.0 * note.velocity() / 100.0;
+                int playedStep = segment.playedStart() + note.step() - segment.start();
+                int start = (int) Math.round(playedStep * secondsPerStep * SAMPLE_RATE);
+                float[] bus = buses[note.instrument()] == null ? new float[length] : buses[note.instrument()];
+                if (start + sound.length > bus.length) {
+                    bus = Arrays.copyOf(bus, start + sound.length);
+                }
+
+                for (int index = 0; index < sound.length; index++) {
+                    bus[start + index] += (float) (sound[index] * gain);
+                }
+
+                buses[note.instrument()] = bus;
             }
         }
 
-        limit(rendered);
-        return rendered;
+        float[] mix = new float[length];
+        for (int instrument = 0; instrument < buses.length; instrument++) {
+            if (buses[instrument] == null)
+                continue;
+
+            float[] processed = AudioEffects.apply(buses[instrument], song.instruments().get(instrument).effects(),
+                secondsPerStep, SAMPLE_RATE);
+            if (processed.length > mix.length) {
+                mix = Arrays.copyOf(mix, processed.length);
+            }
+
+            for (int index = 0; index < processed.length; index++) {
+                mix[index] += processed[index];
+            }
+        }
+
+        limit(mix);
+        return mix;
+    }
+
+    /**
+     * Renders one note at full level with its pitch gliding by a bend while it is held.
+     *
+     * @param instrument the instrument
+     * @param pitch the MIDI pitch the note starts at
+     * @param bend the semitones the pitch glides by over the held time
+     * @param seconds how long the note is held
+     * @return mono samples at {@value #SAMPLE_RATE} hertz
+     * @throws IOException if the instrument's custom sound cannot be loaded
+     */
+    public float[] renderNote(SequencerSong.Instrument instrument, int pitch, int bend, double seconds)
+        throws IOException {
+        float[] sound = renderNote(instrument, pitch, seconds);
+        return bend == 0 ? sound : bendPitch(sound, bend, (int) (seconds * SAMPLE_RATE));
+    }
+
+    /**
+     * Glides samples in pitch by reading them faster or slower, reaching the full bend after the held time.
+     *
+     * @param samples the unbent samples
+     * @param bend the bend in semitones
+     * @param heldSamples the number of samples over which the pitch glides
+     * @return the bent samples
+     */
+    public static float[] bendPitch(float[] samples, int bend, int heldSamples) {
+        if (samples.length < 2)
+            return samples;
+
+        double slowest = Math.min(1, Math.pow(2, bend / 12.0));
+        float[] output = new float[(int) Math.ceil(samples.length / slowest) + 1];
+        double position = 0;
+        int index = 0;
+        while (index < output.length && position < samples.length - 1) {
+            int base = (int) position;
+            double fraction = position - base;
+            output[index] = (float) (samples[base] + (samples[base + 1] - samples[base]) * fraction);
+            double progress = heldSamples <= 0 ? 1 : Math.min(1, (double) index / heldSamples);
+            position += Math.pow(2, bend * progress / 12.0);
+            index++;
+        }
+
+        return Arrays.copyOf(output, index);
     }
 
     /**
@@ -75,13 +151,24 @@ public final class SongRenderer {
      * @throws IOException if the instrument's custom sound cannot be loaded
      */
     public float[] renderNote(SequencerSong.Instrument instrument, int pitch, double seconds) throws IOException {
+        if (instrument.isSampled()) {
+            SampledInstrument sampled = instrument.sampled();
+            int samplePitch = sampled.nearestSamplePitch(pitch);
+            return pitched(recording(sampled.resourcePath(samplePitch)), pitch - samplePitch, seconds,
+                sampled.releaseSeconds());
+        }
+
         if (!instrument.isCustomSound())
             return instrument.voice().render(pitch, seconds, SAMPLE_RATE);
 
-        float[] sound = sound(instrument.soundFile());
-        double ratio = Math.pow(2, (pitch - instrument.rootPitch()) / 12.0);
+        return pitched(sound(instrument.soundFile()), pitch - instrument.rootPitch(), seconds,
+            SAMPLE_RELEASE_SECONDS);
+    }
+
+    private static float[] pitched(float[] sound, int semitones, double seconds, double releaseSeconds) {
+        double ratio = Math.pow(2, semitones / 12.0);
         int held = (int) (seconds * SAMPLE_RATE);
-        int release = (int) (SAMPLE_RELEASE_SECONDS * SAMPLE_RATE);
+        int release = Math.max(1, (int) (releaseSeconds * SAMPLE_RATE));
         int length = (int) Math.min(sound.length / ratio, held + release);
         float[] output = new float[Math.max(0, length)];
         for (int index = 0; index < output.length; index++) {
@@ -111,7 +198,7 @@ public final class SongRenderer {
     /**
      * Forgets loaded sounds so that edited files are read again.
      */
-    public void clearSounds() {
+    public synchronized void clearSounds() {
         sounds.clear();
     }
 
@@ -135,7 +222,25 @@ public final class SongRenderer {
         }
     }
 
-    private float[] sound(String soundFile) throws IOException {
+    private static float[] recording(String resourcePath) throws IOException {
+        synchronized (RECORDINGS) {
+            float[] recording = RECORDINGS.get(resourcePath);
+            if (recording == null) {
+                try (InputStream stream = AppResources.getResourceAsStream(resourcePath)) {
+                    if (stream == null)
+                        throw new IOException("Missing instrument recording " + resourcePath);
+
+                    recording = AudioSampleLoader.load(stream.readAllBytes(), resourcePath, SAMPLE_RATE);
+                }
+
+                RECORDINGS.put(resourcePath, recording);
+            }
+
+            return recording;
+        }
+    }
+
+    private synchronized float[] sound(String soundFile) throws IOException {
         Path path = resolve(soundFile);
         float[] sound = sounds.get(path);
         if (sound == null) {

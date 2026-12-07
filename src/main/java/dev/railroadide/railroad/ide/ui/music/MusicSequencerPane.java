@@ -5,12 +5,15 @@ import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.minecraft.music.AudioPreviewPlayer;
 import dev.railroadide.railroad.minecraft.music.AudioSampleLoader;
 import dev.railroadide.railroad.minecraft.music.ResourcePackSoundExporter;
+import dev.railroadide.railroad.minecraft.music.FeedbackSounds;
+import dev.railroadide.railroad.minecraft.music.SampledInstrument;
 import dev.railroadide.railroad.minecraft.music.SequencerSong;
 import dev.railroadide.railroad.minecraft.music.SequencerSongFormat;
 import dev.railroadide.railroad.minecraft.music.SongRenderer;
 import dev.railroadide.railroad.minecraft.music.SynthVoice;
 import dev.railroadide.railroad.minecraft.music.WavWriter;
 import dev.railroadide.railroad.minecraft.music.vorbis.VorbisEncoder;
+import dev.railroadide.railroad.settings.Settings;
 import dev.railroadide.railroad.ui.RRButton;
 import dev.railroadide.railroad.ui.RRCheckBox;
 import dev.railroadide.railroad.ui.RRTextField;
@@ -28,6 +31,10 @@ import javafx.geometry.Side;
 import javafx.scene.Node;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.ContextMenu;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.RadioMenuItem;
+import javafx.scene.control.SeparatorMenuItem;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.Slider;
 import javafx.scene.control.Spinner;
@@ -49,6 +56,7 @@ import javafx.stage.Stage;
 import javafx.util.Duration;
 import org.kordamp.ikonli.fontawesome6.FontAwesomeSolid;
 
+import javax.sound.sampled.Mixer;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -58,6 +66,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
 
 /**
@@ -71,6 +80,7 @@ public class MusicSequencerPane extends BorderPane {
      */
     public static final List<Integer> NOTE_LENGTHS = List.of(1, 2, 3, 4, 6, 8, 12, 16);
 
+    private static final float[] DELETE_SOUND = FeedbackSounds.pop(SongRenderer.SAMPLE_RATE);
     private static final KeyCombination SAVE_SHORTCUT = new KeyCodeCombination(KeyCode.S, KeyCombination.SHORTCUT_DOWN);
     private static final Duration AUTO_SAVE_DELAY = Duration.millis(750);
 
@@ -90,13 +100,16 @@ public class MusicSequencerPane extends BorderPane {
         @Override
         public void handle(long now) {
             if (player.isPlaying()) {
-                grid.followPlayback((int) (player.position() / (song.secondsPerStep() * SongRenderer.SAMPLE_RATE)));
+                SequencerSong heard = playingSong == null ? song : playingSong;
+                int playedStep = (int) (player.position() / (heard.secondsPerStep() * SongRenderer.SAMPLE_RATE));
+                grid.followPlayback(heard.songStep(playedStep));
             }
         }
     };
 
     private Path file;
     private SongRenderer renderer;
+    private SequencerSong playingSong;
     private boolean dirty;
     private boolean closed;
 
@@ -124,11 +137,11 @@ public class MusicSequencerPane extends BorderPane {
         }
 
         song = loaded;
-        grid = song == null ? null : new PianoRollGrid(song, this::selectedInstrument, () -> lengthBox.getValue());
+        grid = song == null ? null : new PianoRollGrid(song, this::selectedInstrument, this::newNoteLength);
         if (song == null)
             return;
 
-        autoSave.setOnFinished(_ -> save());
+        autoSave.setOnFinished(_ -> saveIfFileExists());
         setTop(createToolbar());
         setCenter(grid);
         setBottom(createStatusBar());
@@ -189,6 +202,15 @@ public class MusicSequencerPane extends BorderPane {
         updateSummary();
     }
 
+    private void saveIfFileExists() {
+        if (song != null && !Files.exists(file)) {
+            autoSave.stop();
+            return;
+        }
+
+        save();
+    }
+
     /**
      * Tells whether there are changes not yet written to the file.
      *
@@ -206,7 +228,7 @@ public class MusicSequencerPane extends BorderPane {
             return;
 
         closed = true;
-        save();
+        saveIfFileExists();
         renderGeneration.incrementAndGet();
         playheadTimer.stop();
         player.close();
@@ -248,19 +270,31 @@ public class MusicSequencerPane extends BorderPane {
         instrumentBox.setCellFactory(_ -> new InstrumentCell());
         instrumentBox.setButtonCell(new InstrumentCell());
         instrumentBox.setTooltip(new LocalizedTooltip("railroad.music_sequencer.instrument.tooltip"));
-        instrumentBox.valueProperty().addListener((_, _, _) -> grid.refresh());
+        instrumentBox.valueProperty().addListener((_, _, _) -> {
+            updateLengthBox();
+            grid.refresh();
+        });
 
         lengthBox.getItems().setAll(NOTE_LENGTHS);
-        lengthBox.setValue(SequencerSong.STEPS_PER_BEAT);
+        lengthBox.setValue(NOTE_LENGTHS.getFirst());
         lengthBox.setCellFactory(_ -> new LengthCell());
         lengthBox.setButtonCell(new LengthCell());
         lengthBox.setTooltip(new LocalizedTooltip("railroad.music_sequencer.length.tooltip"));
+        updateLengthBox();
 
         RRButton addInstrument = toolButton("railroad.music_sequencer.instrument.add", FontAwesomeSolid.PLUS);
         addInstrument.setOnAction(_ -> createAddInstrumentMenu().show(addInstrument, Side.BOTTOM, 0, 0));
         RRButton instrumentSettings = toolButton("railroad.music_sequencer.instrument.settings",
             FontAwesomeSolid.SLIDERS_H);
         instrumentSettings.setOnAction(_ -> showInstrumentDialog(selectedInstrument()));
+        RRButton toolToggle = toolButton("railroad.music_sequencer.tool.draw", FontAwesomeSolid.PENCIL_ALT);
+        toolToggle.setOnAction(_ -> toggleTool(toolToggle));
+        RRButton editButton = toolButton("railroad.music_sequencer.edit", FontAwesomeSolid.MAGIC);
+        editButton.setOnAction(_ -> createEditMenu().show(editButton, Side.BOTTOM, 0, 0));
+        RRButton loopButton = toolButton("railroad.music_sequencer.loop.add", FontAwesomeSolid.REDO);
+        loopButton.setOnAction(_ -> addLoop());
+        RRButton outputButton = toolButton("railroad.music_sequencer.output", FontAwesomeSolid.HEADPHONES);
+        outputButton.setOnAction(_ -> createOutputMenu().show(outputButton, Side.BOTTOM, 0, 0));
         RRButton saveButton = toolButton("railroad.music_sequencer.save", FontAwesomeSolid.SAVE);
         saveButton.setOnAction(_ -> {
             dirty = true;
@@ -275,7 +309,8 @@ public class MusicSequencerPane extends BorderPane {
         var spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
         var toolbar = new HBox(playButton, rewind, tempoLabel, tempoSpinner, instrumentBox, addInstrument,
-            instrumentSettings, lengthBox, saveButton, spacer, export);
+            instrumentSettings, lengthBox, toolToggle, editButton, loopButton, outputButton, saveButton, spacer,
+            export);
         toolbar.getChildren().forEach(child -> {
             if (child instanceof Region region && child != spacer) {
                 region.setMinWidth(Region.USE_PREF_SIZE);
@@ -298,6 +333,9 @@ public class MusicSequencerPane extends BorderPane {
         grid.setFocusTraversable(true);
         grid.setOnEdited(this::edited);
         grid.setOnPreview(this::previewNote);
+        grid.setOnDelete(_ -> playDeleteSound());
+        grid.setOnSelectionChanged(this::updateSummary);
+        grid.setOnLoopMenu((loop, position) -> createLoopMenu(loop).show(grid, position.getX(), position.getY()));
         grid.setOnSeek(step -> {
             boolean playing = player.isPlaying();
             grid.setPlayheadStep(step);
@@ -314,15 +352,119 @@ public class MusicSequencerPane extends BorderPane {
         return value == null ? 0 : Math.min(value, song.instruments().size() - 1);
     }
 
+    private boolean selectedIsPercussion() {
+        return song.instruments().get(selectedInstrument()).isPercussion();
+    }
+
+    private int newNoteLength() {
+        return selectedIsPercussion() ? 1 : lengthBox.getValue();
+    }
+
+    private void updateLengthBox() {
+        boolean percussion = selectedIsPercussion();
+        if (percussion == lengthBox.isDisable())
+            return;
+
+        lengthBox.setDisable(percussion);
+        messageLabel.setKey(percussion ? "railroad.music_sequencer.length.percussion" : "");
+    }
+
     private void refreshInstruments(int selected) {
         instrumentBox.getItems().setAll(IntStream.range(0, song.instruments().size()).boxed().toList());
         instrumentBox.setValue(Math.clamp(selected, 0, song.instruments().size() - 1));
     }
 
     private void updateSummary() {
-        double seconds = song.lengthInSteps() * song.secondsPerStep();
-        summaryLabel.setKey("railroad.music_sequencer.summary", song.notes().size(), song.instruments().size(),
-            String.format(Locale.ROOT, "%d:%04.1f", (int) seconds / 60, seconds % 60));
+        double seconds = song.playedLengthInSteps() * song.secondsPerStep();
+        String length = String.format(Locale.ROOT, "%d:%04.1f", (int) seconds / 60, seconds % 60);
+        int selected = grid == null ? 0 : grid.selectedNotes().size();
+        if (selected > 0) {
+            summaryLabel.setKey("railroad.music_sequencer.summary.selected", song.notes().size(),
+                song.instruments().size(), length, selected);
+        } else {
+            summaryLabel.setKey("railroad.music_sequencer.summary", song.notes().size(), song.instruments().size(),
+                length);
+        }
+    }
+
+    private void toggleTool(RRButton toolToggle) {
+        boolean select = grid.getTool() == PianoRollGrid.Tool.DRAW;
+        grid.setTool(select ? PianoRollGrid.Tool.SELECT : PianoRollGrid.Tool.DRAW);
+        toolToggle.setIcon(select ? FontAwesomeSolid.MOUSE_POINTER : FontAwesomeSolid.PENCIL_ALT);
+        ((LocalizedTooltip) toolToggle.getTooltip())
+            .setKey(select ? "railroad.music_sequencer.tool.select" : "railroad.music_sequencer.tool.draw");
+    }
+
+    private ContextMenu createEditMenu() {
+        boolean empty = grid.selectedNotes().isEmpty();
+        var menu = new ContextMenu();
+        menu.getItems().addAll(editItem("select_all", false, grid::selectAll),
+            editItem("delete", empty, grid::deleteSelection), editItem("duplicate", empty, grid::duplicateSelection),
+            editItem("copy", empty, grid::copySelection), editItem("paste", false, grid::pasteAtPlayhead),
+            new SeparatorMenuItem(), editItem("transpose_up", empty, () -> grid.shiftSelection(0, 1)),
+            editItem("transpose_down", empty, () -> grid.shiftSelection(0, -1)),
+            editItem("octave_up", empty, () -> grid.shiftSelection(0, 12)),
+            editItem("octave_down", empty, () -> grid.shiftSelection(0, -12)),
+            editItem("later", empty, () -> grid.shiftSelection(1, 0)),
+            editItem("earlier", empty, () -> grid.shiftSelection(-1, 0)), new SeparatorMenuItem(),
+            editItem("bend_up", empty, () -> grid.bendSelection(1)),
+            editItem("bend_down", empty, () -> grid.bendSelection(-1)),
+            editItem("bend_reset", empty, grid::resetSelectionBend));
+        return menu;
+    }
+
+    private static MenuItem editItem(String name, boolean disabled, Runnable action) {
+        var item = new LocalizedMenuItem("railroad.music_sequencer.edit." + name);
+        item.setDisable(disabled);
+        item.setOnAction(_ -> action.run());
+        return item;
+    }
+
+    private void addLoop() {
+        int start = grid.selectionStart();
+        int end = grid.selectionEnd();
+        if (start < 0) {
+            int stepsPerBar = SequencerSong.STEPS_PER_BEAT * song.beatsPerBar();
+            start = grid.getPlayheadStep() - grid.getPlayheadStep() % stepsPerBar;
+            end = start + stepsPerBar;
+        }
+
+        int loopStart = start;
+        int loopEnd = end;
+        askLoopTimes(2, times -> {
+            if (song.addLoop(new SequencerSong.Loop(loopStart, loopEnd, times))) {
+                edited();
+            } else {
+                messageLabel.setKey("railroad.music_sequencer.loop.overlaps");
+            }
+        });
+    }
+
+    private ContextMenu createLoopMenu(SequencerSong.Loop loop) {
+        var times = new LocalizedMenuItem("railroad.music_sequencer.loop.times");
+        times.setOnAction(_ -> askLoopTimes(loop.times(), newTimes -> {
+            if (song.replaceLoop(loop, loop.withTimes(newTimes))) {
+                edited();
+            }
+        }));
+
+        var remove = new LocalizedMenuItem("railroad.music_sequencer.loop.remove");
+        remove.setOnAction(_ -> {
+            if (song.removeLoop(loop)) {
+                edited();
+            }
+        });
+
+        return new ContextMenu(times, remove);
+    }
+
+    private void askLoopTimes(int current, IntConsumer onChosen) {
+        var times = new Spinner<Integer>(1, SequencerSong.Loop.MAXIMUM_TIMES, current);
+        times.setEditable(true);
+        WindowBuilder.createDialog("railroad.music_sequencer.loop.title",
+            DialogBuilder.create().title("railroad.music_sequencer.loop.title")
+                .contentNode(form(List.of(row("railroad.music_sequencer.loop.times_label", times))))
+                .onConfirm(() -> onChosen.accept(times.getValue())));
     }
 
     private void handleKey(KeyEvent event) {
@@ -336,19 +478,45 @@ public class MusicSequencerPane extends BorderPane {
         if (event.getTarget() instanceof TextInputControl)
             return;
 
-        switch (event.getCode()) {
-            case SPACE -> togglePlayback();
-            case HOME -> {
-                stopPlayback();
-                grid.setPlayheadStep(0);
-            }
+        if (!handleEditKey(event)) {
+            switch (event.getCode()) {
+                case SPACE -> togglePlayback();
+                case HOME -> {
+                    stopPlayback();
+                    grid.setPlayheadStep(0);
+                }
 
-            default -> {
-                return;
+                default -> {
+                    return;
+                }
             }
         }
 
         event.consume();
+    }
+
+    private boolean handleEditKey(KeyEvent event) {
+        boolean shortcut = event.isShortcutDown();
+        int steps = event.isShiftDown() ? SequencerSong.STEPS_PER_BEAT : 1;
+        int semitones = event.isShiftDown() ? 12 : 1;
+        return switch (event.getCode()) {
+            case A -> shortcut && run(grid::selectAll);
+            case C -> shortcut && grid.copySelection() > 0;
+            case V -> shortcut && grid.pasteAtPlayhead() > 0;
+            case D -> shortcut && grid.duplicateSelection();
+            case DELETE, BACK_SPACE -> grid.deleteSelection() > 0;
+            case ESCAPE -> !grid.selectedNotes().isEmpty() && run(grid::clearSelection);
+            case LEFT -> grid.shiftSelection(-steps, 0);
+            case RIGHT -> grid.shiftSelection(steps, 0);
+            case UP -> event.isAltDown() ? grid.bendSelection(1) : grid.shiftSelection(0, semitones);
+            case DOWN -> event.isAltDown() ? grid.bendSelection(-1) : grid.shiftSelection(0, -semitones);
+            default -> false;
+        };
+    }
+
+    private static boolean run(Runnable action) {
+        action.run();
+        return true;
     }
 
     private void togglePlayback() {
@@ -369,12 +537,14 @@ public class MusicSequencerPane extends BorderPane {
         Thread.ofVirtual().name("music-render").start(() -> {
             try {
                 float[] samples = songRenderer.render(snapshot);
-                int startSample = (int) Math.round(startStep * snapshot.secondsPerStep() * SongRenderer.SAMPLE_RATE);
+                int startSample = (int) Math
+                    .round(snapshot.playedStep(startStep) * snapshot.secondsPerStep() * SongRenderer.SAMPLE_RATE);
                 Platform.runLater(() -> {
                     if (generation != renderGeneration.get() || closed)
                         return;
 
                     try {
+                        playingSong = snapshot;
                         player.play(samples, startSample, () -> Platform.runLater(this::playbackFinished));
                         messageLabel.setKey("");
                         showPlaying(true);
@@ -411,6 +581,12 @@ public class MusicSequencerPane extends BorderPane {
         }
     }
 
+    private void playDeleteSound() {
+        if (!player.isPlaying() && Settings.MUSIC_SEQUENCER_NOTE_DELETE_SOUND.getValue()) {
+            player.preview(DELETE_SOUND);
+        }
+    }
+
     private void previewNote(int instrument, int pitch) {
         if (player.isPlaying() || instrument >= song.instruments().size())
             return;
@@ -437,8 +613,22 @@ public class MusicSequencerPane extends BorderPane {
 
     private ContextMenu createAddInstrumentMenu() {
         var menu = new ContextMenu();
+        for (SampledInstrument sampled : SampledInstrument.values()) {
+            var item = new MenuItem(
+                L18n.localize("railroad.music_sequencer.instrument.add_sampled", sampled.displayName()));
+            item.setOnAction(_ -> {
+                int index = song.addInstrument(SequencerSong.Instrument.sampled(sampled));
+                refreshInstruments(index);
+                edited();
+            });
+
+            menu.getItems().add(item);
+        }
+
+        menu.getItems().add(new SeparatorMenuItem());
         for (SynthVoice voice : SynthVoice.values()) {
-            var item = new LocalizedMenuItem("railroad.music_sequencer.instrument.add_synth", voice.displayName());
+            var item = new MenuItem(
+                L18n.localize("railroad.music_sequencer.instrument.add_synth", voice.displayName()));
             item.setOnAction(_ -> {
                 int index = song.addInstrument(SequencerSong.Instrument.synth(voice));
                 refreshInstruments(index);
@@ -450,8 +640,35 @@ public class MusicSequencerPane extends BorderPane {
 
         var custom = new LocalizedMenuItem("railroad.music_sequencer.instrument.add_sound");
         custom.setOnAction(_ -> addCustomSound());
-        menu.getItems().add(custom);
+        menu.getItems().addAll(new SeparatorMenuItem(), custom);
         return menu;
+    }
+
+    private ContextMenu createOutputMenu() {
+        var group = new ToggleGroup();
+        var systemDefault = new RadioMenuItem(L18n.localize("railroad.music_sequencer.output.default"));
+        systemDefault.setToggleGroup(group);
+        systemDefault.setSelected(AudioPreviewPlayer.getOutputDeviceName() == null);
+        systemDefault.setOnAction(_ -> chooseOutput(null));
+        var menu = new ContextMenu(systemDefault, new SeparatorMenuItem());
+        for (Mixer.Info device : AudioPreviewPlayer.outputDevices()) {
+            var item = new RadioMenuItem(device.getName());
+            item.setToggleGroup(group);
+            item.setSelected(device.getName().equals(AudioPreviewPlayer.getOutputDeviceName()));
+            item.setOnAction(_ -> chooseOutput(device.getName()));
+            menu.getItems().add(item);
+        }
+
+        return menu;
+    }
+
+    private void chooseOutput(String deviceName) {
+        AudioPreviewPlayer.setOutputDeviceName(deviceName);
+        messageLabel.setKey("railroad.music_sequencer.output.chosen",
+            deviceName == null ? L18n.localize("railroad.music_sequencer.output.default") : deviceName);
+        if (player.isPlaying()) {
+            startPlayback();
+        }
     }
 
     private void addCustomSound() {
@@ -507,13 +724,20 @@ public class MusicSequencerPane extends BorderPane {
         rootPitch.setCellFactory(_ -> new PitchCell());
         rootPitch.setButtonCell(new PitchCell());
         rootPitch.setVisibleRowCount(12);
+        SequencerSong.Effects effects = current.effects();
+        Slider echo = amountSlider(effects.echo());
+        Slider reverb = amountSlider(effects.reverb());
+        Slider brightness = amountSlider(effects.brightness());
+        Slider drive = amountSlider(effects.drive());
         var remove = new RRCheckBox("railroad.music_sequencer.instrument.remove");
         remove.setDisable(song.instruments().size() <= 1);
-        var source = new LocalizedLabel(current.isCustomSound()
-            ? "railroad.music_sequencer.instrument.source.sound"
-            : "railroad.music_sequencer.instrument.source.synth",
-            current.isCustomSound() ? current.soundFile() : current.voice().displayName());
-        List<FormRow> rows = new ArrayList<FormRow>(List.of(
+        LocalizedLabel source = current.isCustomSound()
+            ? new LocalizedLabel("railroad.music_sequencer.instrument.source.sound", current.soundFile())
+            : current.isSampled()
+                ? new LocalizedLabel("railroad.music_sequencer.instrument.source.sampled",
+                    current.sampled().displayName())
+                : new LocalizedLabel("railroad.music_sequencer.instrument.source.synth", current.voice().displayName());
+        List<FormRow> rows = new ArrayList<>(List.of(
             row("railroad.music_sequencer.instrument.name", name),
             row("railroad.music_sequencer.instrument.source", source),
             row("railroad.music_sequencer.instrument.volume", volume)));
@@ -521,6 +745,10 @@ public class MusicSequencerPane extends BorderPane {
             rows.add(row("railroad.music_sequencer.instrument.root_pitch", rootPitch));
         }
 
+        rows.add(row("railroad.music_sequencer.effects.echo", echo));
+        rows.add(row("railroad.music_sequencer.effects.reverb", reverb));
+        rows.add(row("railroad.music_sequencer.effects.brightness", brightness));
+        rows.add(row("railroad.music_sequencer.effects.drive", drive));
         rows.add(row("", muted));
         rows.add(row("", remove));
         WindowBuilder.createDialog("railroad.music_sequencer.instrument.settings", DialogBuilder.create()
@@ -531,8 +759,11 @@ public class MusicSequencerPane extends BorderPane {
                     refreshInstruments(Math.max(0, instrument - 1));
                 } else {
                     String newName = name.getText().isBlank() ? current.name() : name.getText().trim();
+                    var newEffects = new SequencerSong.Effects((int) Math.round(echo.getValue()),
+                        (int) Math.round(reverb.getValue()), (int) Math.round(brightness.getValue()),
+                        (int) Math.round(drive.getValue()));
                     song.setInstrument(instrument, current.withSettings(newName, (int) Math.round(volume.getValue()),
-                        muted.isSelected(), rootPitch.getValue()));
+                        muted.isSelected(), rootPitch.getValue()).withEffects(newEffects));
                     refreshInstruments(instrument);
                 }
 
@@ -566,8 +797,9 @@ public class MusicSequencerPane extends BorderPane {
         if (chosen == null)
             return;
 
+        SequencerSong snapshot = copyOfSong();
         runExport(() -> {
-            float[] samples = renderer.render(copyOfSong());
+            float[] samples = renderer.render(snapshot);
             byte[] data = ogg
                 ? VorbisEncoder.encode(samples, SongRenderer.SAMPLE_RATE, VorbisEncoder.DEFAULT_QUALITY)
                 : WavWriter.write(samples, SongRenderer.SAMPLE_RATE);
@@ -633,10 +865,16 @@ public class MusicSequencerPane extends BorderPane {
 
     private void exportToResourcePack(String namespace, String soundPath, String subtitle, int quality, Path root) {
         String event = namespace + ":" + ResourcePackSoundExporter.eventName(soundPath);
+        SequencerSong snapshot = copyOfSong();
         runExport(() -> {
-            float[] samples = renderer.render(copyOfSong());
+            float[] samples = renderer.render(snapshot);
             byte[] ogg = VorbisEncoder.encode(samples, SongRenderer.SAMPLE_RATE, quality);
-            return ResourcePackSoundExporter.export(root, namespace, soundPath, ogg, subtitle);
+            Path written = ResourcePackSoundExporter.export(root, namespace, soundPath, ogg, subtitle);
+            if (snapshot.instruments().stream().anyMatch(SequencerSong.Instrument::isSampled)) {
+                ResourcePackSoundExporter.writeInstrumentCredits(root, namespace);
+            }
+
+            return written;
         }, event);
     }
 
@@ -670,6 +908,7 @@ public class MusicSequencerPane extends BorderPane {
         }
 
         song.notes().forEach(copy::addNote);
+        song.loops().forEach(copy::addLoop);
         return copy;
     }
 
@@ -689,6 +928,13 @@ public class MusicSequencerPane extends BorderPane {
         }
 
         return directory;
+    }
+
+    private static Slider amountSlider(int value) {
+        var slider = new Slider(0, 100, value);
+        slider.setShowTickLabels(true);
+        slider.setMajorTickUnit(25);
+        return slider;
     }
 
     private static RRTextField textField(String text) {
@@ -711,7 +957,9 @@ public class MusicSequencerPane extends BorderPane {
         for (int index = 0; index < rows.size(); index++) {
             FormRow row = rows.get(index);
             if (!row.labelKey().isEmpty()) {
-                grid.add(new LocalizedLabel(row.labelKey()), 0, index);
+                var label = new LocalizedLabel(row.labelKey());
+                label.setMinWidth(Region.USE_PREF_SIZE);
+                grid.add(label, 0, index);
             }
 
             grid.add(row.field(), 1, index);

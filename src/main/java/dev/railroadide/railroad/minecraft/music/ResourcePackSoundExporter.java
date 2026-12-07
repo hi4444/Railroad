@@ -1,5 +1,6 @@
 package dev.railroadide.railroad.minecraft.music;
 
+import dev.railroadide.railroad.AppResources;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -7,6 +8,7 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -25,6 +27,10 @@ public final class ResourcePackSoundExporter {
      * Characters allowed in a sound path.
      */
     public static final Pattern SOUND_PATH = Pattern.compile("[a-z0-9_.-]+(/[a-z0-9_.-]+)*");
+    /**
+     * The name of the credits file written beside songs that use recorded instruments.
+     */
+    public static final String CREDITS_FILE = "railroad_instrument_credits.txt";
 
     private ResourcePackSoundExporter() {
     }
@@ -57,6 +63,31 @@ public final class ResourcePackSoundExporter {
         Files.writeString(soundsJson, mergeSoundEvent(existing, namespace, soundPath, subtitle),
             StandardCharsets.UTF_8);
         return soundFile;
+    }
+
+    /**
+     * Writes the credits for Railroad's recorded instruments into the namespace's {@code sounds} folder, as their
+     * license asks when music made with them is shared.
+     *
+     * @param root the resource pack or resources folder that contains {@code assets}
+     * @param namespace the namespace the song was exported to
+     * @return the written credits file
+     * @throws IOException if writing fails
+     */
+    public static Path writeInstrumentCredits(Path root, String namespace) throws IOException {
+        if (!NAMESPACE.matcher(namespace).matches())
+            throw new IllegalArgumentException("Invalid namespace: " + namespace);
+
+        Path credits = root.resolve("assets").resolve(namespace).resolve("sounds").resolve(CREDITS_FILE);
+        try (InputStream stream = AppResources.getResourceAsStream("sounds/instruments/CREDITS.txt")) {
+            if (stream == null)
+                throw new IOException("Missing instrument credits");
+
+            Files.createDirectories(credits.getParent());
+            Files.write(credits, stream.readAllBytes());
+        }
+
+        return credits;
     }
 
     /**
