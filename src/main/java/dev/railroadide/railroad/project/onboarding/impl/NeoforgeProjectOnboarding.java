@@ -23,6 +23,7 @@ import dev.railroadide.railroad.project.onboarding.step.OnboardingStep;
 import dev.railroadide.railroad.settings.Settings;
 import dev.railroadide.railroad.settings.handler.SettingsHandler;
 import dev.railroadide.railroad.switchboard.SwitchboardRepositories;
+import dev.railroadide.railroad.switchboard.repositories.NeoforgeMavenVersions;
 import dev.railroadide.railroad.switchboard.pojo.MinecraftVersion;
 import dev.railroadide.railroad.utility.ExpiringCache;
 import dev.railroadide.railroad.welcome.project.ui.widget.StarableListCell;
@@ -731,11 +732,11 @@ public class NeoforgeProjectOnboarding {
     private static CompletableFuture<List<MinecraftVersion>> resolveNeoforgeMinecraftVersions() {
         return NEOFORGE_MINECRAFT_VERSIONS_CACHE.getAsync(() -> SwitchboardRepositories.NEOFORGE.getAllVersions()
             .thenApply(versions -> versions.stream()
-                .map(NeoforgeProjectOnboarding::extractMinecraftVersionId)
-                .flatMap(Optional::stream)
-                .map(NeoforgeProjectOnboarding::lookupMinecraftVersion)
+                .map(NeoforgeMavenVersions::minecraftVersionOf)
                 .flatMap(Optional::stream)
                 .distinct()
+                .map(NeoforgeProjectOnboarding::lookupMinecraftVersion)
+                .flatMap(Optional::stream)
                 .sorted(Comparator.reverseOrder())
                 .toList()));
     }
@@ -779,25 +780,6 @@ public class NeoforgeProjectOnboarding {
         }
 
         return Optional.empty();
-    }
-
-    private static Optional<String> extractMinecraftVersionId(String neoforgeVersion) {
-        if (neoforgeVersion == null || neoforgeVersion.isBlank())
-            return Optional.empty();
-
-        String lower = neoforgeVersion.toLowerCase(Locale.ROOT);
-        if (lower.contains("25w14craftmine"))
-            return Optional.of("25w14craftmine");
-
-        int lastDash = neoforgeVersion.indexOf('-');
-        if (lastDash <= 0)
-            return Optional.empty();
-
-        String base = neoforgeVersion.substring(0, lastDash);
-        if (base.isBlank())
-            return Optional.empty();
-
-        return Optional.of(base);
     }
 
     private static boolean isRecommendedNeoforgeVersion(String version, String latest) {
