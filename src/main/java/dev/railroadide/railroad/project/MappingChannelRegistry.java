@@ -79,6 +79,24 @@ public class MappingChannelRegistry {
     }
 
     /**
+     * Selects the default mappings for a supported mod-loader project type.
+     *
+     * @param projectType project type for which mappings are needed
+     * @return Yarn for Fabric, Mojmap for Forge, or Parchment for NeoForge
+     * @throws IllegalStateException if the project type is unsupported
+     */
+    public static MappingChannel defaultFor(ProjectType projectType) {
+        if (projectType.equals(ProjectTypeRegistry.FABRIC))
+            return YARN;
+        else if (projectType.equals(ProjectTypeRegistry.FORGE))
+            return MOJMAP;
+        else if (projectType.equals(ProjectTypeRegistry.NEOFORGE))
+            return PARCHMENT;
+
+        throw new IllegalStateException("Unsupported project type: " + projectType);
+    }
+
+    /**
      * Finds the mapping channels that support the specified Minecraft version.
      *
      * @param minecraftVersion the Minecraft version to check

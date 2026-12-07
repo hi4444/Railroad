@@ -3,10 +3,14 @@ package dev.railroadide.railroad.project.onboarding.creation.step;
 import dev.railroadide.railroad.project.DisplayTest;
 import dev.railroadide.railroad.project.ProjectContext;
 import dev.railroadide.railroad.project.ProjectData;
+import dev.railroadide.railroad.project.ProjectType;
+import dev.railroadide.railroad.project.ProjectTypeRegistry;
 import dev.railroadide.railroad.project.creation.CreationStep;
 import dev.railroadide.railroad.project.creation.ProgressReporter;
 import dev.railroadide.railroad.project.creation.service.FilesService;
+import dev.railroadide.railroad.project.onboarding.creation.StarterProjectRewriter;
 import dev.railroadide.railroad.project.onboarding.keys.ForgeProjectKeys;
+import dev.railroadide.railroad.project.onboarding.keys.MinecraftProjectKeys;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -14,13 +18,21 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 /**
- * Reads the Forge {@code mods.toml} template and prepares optional metadata lines from project data.
- * The current implementation modifies the lines in memory without writing them back to disk.
+ * Fills in the Forge or NeoForge mod metadata file with the license, authors, description and optional links chosen
+ * during onboarding, and registers the mixin config for NeoForge projects that use mixins. Depending on the loader and
+ * version the file is {@code mods.toml} or {@code neoforge.mods.toml}, kept in {@code src/main/resources} or in
+ * {@code src/main/templates} for Gradle to expand.
  *
- * @param files service used to locate and read the TOML template
+ * @param files service used to find, read and write the metadata file
  */
 public record UpdateForgeModsTomlStep(FilesService files) implements CreationStep {
-    private static final Pattern TOML_COMMENT_PATTERN = Pattern.compile("^#(\\w+=)|(\\[.+\\])");
+    private static final List<String> LOCATIONS = List.of(
+        "src/main/templates/META-INF/neoforge.mods.toml",
+        "src/main/resources/META-INF/neoforge.mods.toml",
+        "src/main/templates/META-INF/mods.toml",
+        "src/main/resources/META-INF/mods.toml");
+    private static final Pattern KEPT_COMMENT = Pattern.compile("^#(\\w+=)|(\\[.+\\])");
+    private static final Pattern MIXINS_TABLE = Pattern.compile("(?m)^\\[\\[mixins]]");
 
     @Override
     public String id() {
@@ -34,40 +46,82 @@ public record UpdateForgeModsTomlStep(FilesService files) implements CreationSte
 
     @Override
     public void run(ProjectContext ctx, ProgressReporter reporter) throws Exception {
-        reporter.info("Updating mods.toml...");
+        Path toml = findToml(ctx.projectDir());
+        reporter.info("Updating " + toml.getFileName() + "...");
+        ProjectType type = ctx.data().get(ProjectData.DefaultKeys.TYPE, ProjectType.class);
+        files.writeString(toml, update(String.join("\n", files.readLines(toml)) + "\n", ctx.data(),
+            ProjectTypeRegistry.NEOFORGE.equals(type)));
+    }
 
-        Path modsTomlPath = ctx.projectDir().resolve("src/main/resources/META-INF/mods.toml");
-        if (!files.exists(modsTomlPath))
-            throw new IllegalStateException("mods.toml not found at " + modsTomlPath);
-
-        boolean hasIssues = ctx.data().contains(ProjectData.DefaultKeys.ISSUES_URL);
-        boolean hasUpdateJson = ctx.data().contains(ForgeProjectKeys.UPDATE_JSON_URL);
-        boolean hasDisplayUrl = ctx.data().contains(ForgeProjectKeys.DISPLAY_URL);
-        boolean hasCredits = ctx.data().contains(ProjectData.DefaultKeys.CREDITS);
-        DisplayTest displayTest = ctx.data().getAsEnum(ForgeProjectKeys.DISPLAY_TEST, DisplayTest.class,
+    /**
+     * Applies the onboarding choices to the contents of a mod metadata file.
+     *
+     * @param toml the file contents
+     * @param data the choices made during onboarding
+     * @param neoforge whether the file belongs to a NeoForge project, which lists mixin configs in it
+     * @return the changed contents
+     */
+    public static String update(String toml, ProjectData data, boolean neoforge) {
+        boolean hasIssues = data.contains(ProjectData.DefaultKeys.ISSUES_URL);
+        boolean hasUpdateJson = data.contains(ForgeProjectKeys.UPDATE_JSON_URL);
+        boolean hasDisplayUrl = data.contains(ForgeProjectKeys.DISPLAY_URL);
+        boolean hasCredits = data.contains(ProjectData.DefaultKeys.CREDITS);
+        DisplayTest displayTest = data.getAsEnum(ForgeProjectKeys.DISPLAY_TEST, DisplayTest.class,
             DisplayTest.MATCH_VERSION);
-        boolean clientSideOnly = ctx.data().getAsBoolean(ForgeProjectKeys.CLIENT_SIDE_ONLY, false);
+        boolean clientSideOnly = data.getAsBoolean(ForgeProjectKeys.CLIENT_SIDE_ONLY, false);
+        String authors = CustomizeStarterProjectStep.authors(data).orElse(null);
 
-        List<String> lines = files.readLines(modsTomlPath);
-        lines = lines.stream()
-            .filter(line -> line != null && (!line.startsWith("#") || TOML_COMMENT_PATTERN.matcher(line).find()))
-            .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
-        for (int index = 0; index < lines.size(); index++) {
-            String line = lines.get(index);
+        List<String> lines = new ArrayList<>();
+        for (String line : toml.split("\\R", -1)) {
+            if (line.startsWith("#") && !KEPT_COMMENT.matcher(line).find())
+                continue;
+
             if (line.startsWith("#issueTrackerURL=") && hasIssues) {
-                lines.set(index,
-                    "issueTrackerURL=\"" + ctx.data().getAsString(ProjectData.DefaultKeys.ISSUES_URL) + "\"");
+                line = "issueTrackerURL=\"" + data.getAsString(ProjectData.DefaultKeys.ISSUES_URL) + "\"";
             } else if (line.startsWith("#updateJSONURL=") && hasUpdateJson) {
-                lines.set(index, "updateJSONURL=\"" + ctx.data().getAsString(ForgeProjectKeys.UPDATE_JSON_URL) + "\"");
+                line = "updateJSONURL=\"" + data.getAsString(ForgeProjectKeys.UPDATE_JSON_URL) + "\"";
             } else if (line.startsWith("#displayURL=") && hasDisplayUrl) {
-                lines.set(index, "displayURL=\"" + ctx.data().getAsString(ForgeProjectKeys.DISPLAY_URL) + "\"");
+                line = "displayURL=\"" + data.getAsString(ForgeProjectKeys.DISPLAY_URL) + "\"";
             } else if (line.startsWith("#displayTest=")) {
-                lines.set(index, "displayTest=\"" + displayTest.name() + "\"");
+                line = "displayTest=\"" + displayTest.name() + "\"";
             } else if (line.startsWith("#credits=") && hasCredits) {
-                lines.set(index, "credits=\"" + ctx.data().getAsString(ProjectData.DefaultKeys.CREDITS) + "\"");
+                line = "credits=\"" + data.getAsString(ProjectData.DefaultKeys.CREDITS) + "\"";
+            } else if (line.startsWith("#authors=") && authors != null) {
+                line = "authors=\"" + authors.replace("\"", "\\\"") + "\"";
             } else if (line.startsWith("#clientSideOnly=")) {
-                lines.set(index, "clientSideOnly=" + clientSideOnly);
+                line = "clientSideOnly=" + clientSideOnly;
             }
+
+            lines.add(line);
         }
+
+        String result = String.join("\n", lines);
+        result = StarterProjectRewriter.setTomlString(result, "license", CustomizeStarterProjectStep.license(data));
+        if (authors != null) {
+            result = StarterProjectRewriter.setTomlString(result, "authors", authors);
+        }
+
+        String description = data.getAsString(ProjectData.DefaultKeys.DESCRIPTION, null);
+        if (description != null && !description.isBlank()) {
+            result = StarterProjectRewriter.setTomlDescription(result, description);
+        }
+
+        if (neoforge && data.getAsBoolean(ForgeProjectKeys.USE_MIXINS, false)
+            && !MIXINS_TABLE.matcher(result).find()) {
+            result = result.stripTrailing() + "\n\n[[mixins]]\nconfig=\""
+                + data.getAsString(MinecraftProjectKeys.MOD_ID) + ".mixins.json\"\n";
+        }
+
+        return result.endsWith("\n") ? result : result + "\n";
+    }
+
+    private Path findToml(Path projectDir) {
+        for (String location : LOCATIONS) {
+            Path candidate = projectDir.resolve(location);
+            if (files.exists(candidate))
+                return candidate;
+        }
+
+        throw new IllegalStateException("The starter project has no mods.toml file");
     }
 }

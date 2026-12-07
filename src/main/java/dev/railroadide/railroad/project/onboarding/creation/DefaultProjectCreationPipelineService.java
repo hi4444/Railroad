@@ -15,8 +15,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Builds creation pipelines for Fabric, Forge, and NeoForge projects, then lets registered
- * providers customize their steps. Providers run in registration order after the default steps are added.
+ * Builds creation pipelines for Fabric, Forge, and NeoForge projects from each loader's official starter project,
+ * then lets registered providers customize their steps. Providers run in registration order after the default steps are
+ * added.
  */
 public final class DefaultProjectCreationPipelineService implements ProjectCreationPipelineService {
     private final List<CreationStepProvider> providers = new ArrayList<>();
@@ -46,40 +47,25 @@ public final class DefaultProjectCreationPipelineService implements ProjectCreat
         @NotNull ProjectType type,
         @NotNull ProjectServiceRegistry services
     ) {
+        FilesService files = services.get(FilesService.class);
+        var download = new DownloadStarterProjectStep(services.get(HttpService.class), files,
+            services.get(ZipService.class), services.get(ChecksumService.class));
         if (type.equals(ProjectTypeRegistry.FABRIC)) {
             registry.addAll(
-                new CreateDirectoriesStep(services.get(FilesService.class)),
-                new ResolveFabricMdkVersionStep(),
-                new DownloadFabricExampleModStep(
-                    services.get(HttpService.class), services.get(FilesService.class),
-                    services.get(ZipService.class), services.get(ChecksumService.class)),
-                new ExtractFabricExampleModStep(services.get(FilesService.class), services.get(ZipService.class)),
-                new UpdateGradlePropertiesStep(services.get(FilesService.class)),
-                new RenamePackagesStep(services.get(FilesService.class)),
-                new UpdateFabricModJsonStep(services.get(FilesService.class)),
-                new RenameMixinsStep(services.get(FilesService.class)),
-                new RenameClassesStep(services.get(FilesService.class)),
-                new UpdateGradleFilesStep(services.get(FilesService.class), services.get(HttpService.class),
-                    services.get(TemplateEngineService.class), "dev", false),
+                new CreateDirectoriesStep(files),
+                download,
+                new CustomizeStarterProjectStep(files),
+                new UpdateFabricModJsonStep(files),
                 new RunGenSourcesStep(services.get(GradleService.class)),
                 new InitGitStep(services.get(GitService.class)));
         } else if (type.equals(ProjectTypeRegistry.FORGE) || type.equals(ProjectTypeRegistry.NEOFORGE)) {
             registry.addAll(
-                new CreateDirectoriesStep(services.get(FilesService.class)),
-                new DownloadForgeMdkStep(
-                    services.get(HttpService.class), services.get(FilesService.class),
-                    services.get(ZipService.class), services.get(ChecksumService.class)),
-                new ExtractForgeMdkStep(services.get(FilesService.class), services.get(ZipService.class)),
-                new UpdateGradlePropertiesStep(services.get(FilesService.class)),
-                new RenamePackagesStep(services.get(FilesService.class)),
-                new UpdateForgeModsTomlStep(services.get(FilesService.class)),
-                new RenameClassesStep(services.get(FilesService.class)),
-                new UpdateGradleFilesStep(
-                    services.get(FilesService.class), services.get(HttpService.class),
-                    services.get(TemplateEngineService.class), "dev", true),
-                new CreateMixinsJsonStep(services.get(FilesService.class)),
-                new CreateAccessTransformerStep(services.get(FilesService.class)),
-                new SetupForgeGradleWrapperStep(services.get(GradleService.class)),
+                new CreateDirectoriesStep(files),
+                download,
+                new CustomizeStarterProjectStep(files),
+                new CreateAccessTransformerStep(files),
+                new CreateMixinsJsonStep(files),
+                new UpdateForgeModsTomlStep(files),
                 new InitGitStep(services.get(GitService.class)));
         }
     }

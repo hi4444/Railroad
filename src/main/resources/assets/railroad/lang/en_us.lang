@@ -1391,6 +1391,15 @@ railroad.project.creation.status.creating.subtitle=Setting up %s
 railroad.project.creation.status.logs=Build output
 railroad.project.creation.status.task=Preparing project?
 railroad.project.creation.cancel.tooltip=Cancel project creation
+railroad.project.creation.task.creating_directory=Creating the project folder
+railroad.project.creation.task.download_starter_project=Downloading the starter project
+railroad.project.creation.task.customize_starter_project=Renaming the starter project to your mod
+railroad.project.creation.task.update_fabric_mod_json=Updating fabric.mod.json
+railroad.project.creation.task.update_forge_mods_toml=Updating mods.toml
+railroad.project.creation.task.create_access_transformer=Creating the access transformer
+railroad.project.creation.task.create_mixins_json=Creating the mixin config
+railroad.project.creation.task.running_gen_sources=Generating Minecraft sources
+railroad.project.creation.task.creating_git=Setting up Git
 
 railroad.ide.dock_item.debugger=Debugger
 railroad.debugger.threads=Threads

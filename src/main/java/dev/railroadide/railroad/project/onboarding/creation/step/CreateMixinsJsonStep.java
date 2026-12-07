@@ -2,6 +2,9 @@ package dev.railroadide.railroad.project.onboarding.creation.step;
 
 import dev.railroadide.railroad.Railroad;
 import dev.railroadide.railroad.project.ProjectContext;
+import dev.railroadide.railroad.project.ProjectData;
+import dev.railroadide.railroad.project.ProjectType;
+import dev.railroadide.railroad.project.ProjectTypeRegistry;
 import dev.railroadide.railroad.project.creation.CreationStep;
 import dev.railroadide.railroad.project.creation.ProgressReporter;
 import dev.railroadide.railroad.project.creation.mixin.MixinConfig;
@@ -33,7 +36,7 @@ public record CreateMixinsJsonStep(FilesService files) implements CreationStep {
 
     @Override
     public void run(ProjectContext ctx, ProgressReporter reporter) throws Exception {
-        if (ctx.data().getAsBoolean(ForgeProjectKeys.USE_MIXINS, false)) {
+        if (!ctx.data().getAsBoolean(ForgeProjectKeys.USE_MIXINS, false)) {
             reporter.info("Skipping mixins.json creation as mixins are not used.");
             Thread.sleep(1000); // sleeping to allow the user to read the message
             return;
@@ -47,8 +50,9 @@ public record CreateMixinsJsonStep(FilesService files) implements CreationStep {
         var config = new MixinConfig();
         config.setRequired(true);
         config.setMinVersion("0.8");
-        config.setPackageName(ctx.data().getAsString(MavenProjectKeys.GROUP_ID) + "."
-            + ctx.data().getAsString(MavenProjectKeys.ARTIFACT_ID) + ".mixins");
+        String modId = ctx.data().getAsString(MinecraftProjectKeys.MOD_ID);
+        String mixinPackage = ctx.data().getAsString(MavenProjectKeys.GROUP_ID) + "." + modId + ".mixin";
+        config.setPackageName(mixinPackage);
         config.setCompatibilityLevel("JAVA_21"); // TODO: Grab from project data
         config.setMixins(new ArrayList<>());
         config.setClient(new ArrayList<>());
@@ -59,5 +63,20 @@ public record CreateMixinsJsonStep(FilesService files) implements CreationStep {
         config.setInjectors(Map.of("defaultRequire", 1));
         String json = Railroad.GSON.toJson(config);
         files.writeString(mixinsPath, json);
+        files.createDirectories(ctx.projectDir().resolve("src/main/java").resolve(mixinPackage.replace('.', '/')));
+        ProjectType type = ctx.data().get(ProjectData.DefaultKeys.TYPE, ProjectType.class);
+        Path buildScript = ctx.projectDir().resolve("build.gradle");
+        if (ProjectTypeRegistry.FORGE.equals(type) && files.exists(buildScript)) {
+            reporter.info("Registering the mixin config in the jar manifest...");
+            files.writeString(buildScript, files.readString(buildScript).stripTrailing() + """
+
+
+                jar {
+                    manifest {
+                        attributes('MixinConfigs': '%s.mixins.json')
+                    }
+                }
+                """.formatted(modId));
+        }
     }
 }
