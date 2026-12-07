@@ -29,7 +29,7 @@ public record MinecraftVersionRepository(SwitchboardClient client, CacheManager 
     public CompletableFuture<List<MinecraftVersion>> getAllVersions() {
         return cache.getOrFetch(
             "mc:versions",
-            new TypeToken<List<MinecraftVersion>>() {
+            new TypeToken<>() {
             },
             Duration.ofHours(12),
             client::fetchMinecraftVersions);
@@ -45,18 +45,24 @@ public record MinecraftVersionRepository(SwitchboardClient client, CacheManager 
     }
 
     /**
-     * Gets a Minecraft version by identifier.
+     * Gets a Minecraft version by identifier, from the full version list when it has it, so that looking up many
+     * versions costs one request instead of one each.
      *
      * @param id the Minecraft version identifier
      * @return a future containing the version, or empty when it is unavailable
      */
     public CompletableFuture<Optional<MinecraftVersion>> getVersion(String id) {
         String key = "mc:version:" + id.toLowerCase(Locale.ROOT);
-        return cache.getOrFetchOptional(
-            key,
-            MinecraftVersion.class,
-            Duration.ofDays(7),
-            () -> client.fetchMinecraftVersionById(id));
+        return getAllVersions()
+            .thenApply(versions -> versions.stream().filter(version -> version.id().equalsIgnoreCase(id)).findFirst())
+            .exceptionally(_ -> Optional.empty())
+            .thenCompose(listed -> listed.isPresent()
+                ? CompletableFuture.completedFuture(listed)
+                : cache.getOrFetchOptional(
+                    key,
+                    MinecraftVersion.class,
+                    Duration.ofDays(7),
+                    () -> client.fetchMinecraftVersionById(id)));
     }
 
     /**

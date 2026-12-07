@@ -12,7 +12,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 
 /**
- * Cached access to NeoForge versions provided by Switchboard.
+ * Cached access to NeoForge versions provided by Switchboard. When Switchboard cannot answer, the versions are read
+ * from the NeoForged Maven repository instead.
  *
  * @param client the Switchboard HTTP client
  * @param cache the cache used for version metadata
@@ -31,7 +32,8 @@ public record NeoforgeVersionRepository(SwitchboardClient client, CacheManager c
             "neoforge:versions",
             SwitchboardClient.LIST_OF_STRINGS,
             VERSIONS_TTL,
-            client::fetchNeoforgeVersions);
+            client::fetchNeoforgeVersions)
+            .exceptionallyCompose(_ -> NeoforgeMavenVersions.fetchAll());
     }
 
     /**
@@ -58,7 +60,9 @@ public record NeoforgeVersionRepository(SwitchboardClient client, CacheManager c
             key,
             SwitchboardClient.LIST_OF_STRINGS,
             VERSIONS_TTL,
-            () -> client.fetchNeoforgeVersions(normalized));
+            () -> client.fetchNeoforgeVersions(normalized))
+            .exceptionallyCompose(_ -> NeoforgeMavenVersions.fetchAll()
+                .thenApply(versions -> NeoforgeMavenVersions.versionsFor(versions, normalized)));
     }
 
     /**
@@ -92,7 +96,9 @@ public record NeoforgeVersionRepository(SwitchboardClient client, CacheManager c
             key,
             String.class,
             LATEST_TTL,
-            () -> client.fetchLatestNeoforgeVersion(includePrereleases));
+            () -> client.fetchLatestNeoforgeVersion(includePrereleases))
+            .exceptionallyCompose(_ -> NeoforgeMavenVersions.fetchAll()
+                .thenApply(versions -> NeoforgeMavenVersions.latest(versions, includePrereleases)));
     }
 
     /**
@@ -140,7 +146,10 @@ public record NeoforgeVersionRepository(SwitchboardClient client, CacheManager c
             key,
             String.class,
             LATEST_TTL,
-            () -> client.fetchLatestNeoforgeVersion(normalized, includePrereleases));
+            () -> client.fetchLatestNeoforgeVersion(normalized, includePrereleases))
+            .exceptionallyCompose(_ -> NeoforgeMavenVersions.fetchAll()
+                .thenApply(versions -> NeoforgeMavenVersions.latest(
+                    NeoforgeMavenVersions.versionsFor(versions, normalized), includePrereleases)));
     }
 
     /**

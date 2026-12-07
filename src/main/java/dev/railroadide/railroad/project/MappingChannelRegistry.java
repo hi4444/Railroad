@@ -8,8 +8,10 @@ import dev.railroadide.railroad.switchboard.SwitchboardRepositories;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 
 /**
  * Provides the built-in mapping channels supported by Railroad.
@@ -79,23 +81,48 @@ public class MappingChannelRegistry {
     }
 
     /**
+     * Selects the default mappings for a supported mod-loader project type.
+     *
+     * @param projectType project type for which mappings are needed
+     * @return Yarn for Fabric, Mojmap for Forge, or Parchment for NeoForge
+     * @throws IllegalStateException if the project type is unsupported
+     */
+    public static MappingChannel defaultFor(ProjectType projectType) {
+        if (projectType.equals(ProjectTypeRegistry.FABRIC))
+            return YARN;
+        else if (projectType.equals(ProjectTypeRegistry.FORGE))
+            return MOJMAP;
+        else if (projectType.equals(ProjectTypeRegistry.NEOFORGE))
+            return PARCHMENT;
+
+        throw new IllegalStateException("Unsupported project type: " + projectType);
+    }
+
+    /**
      * Finds the mapping channels that support the specified Minecraft version.
      *
      * @param minecraftVersion the Minecraft version to check
      * @return the registered mapping channels that support the version
      */
     public static List<MappingChannel> findValidMappingChannels(MinecraftVersion minecraftVersion) {
-        return MappingChannel.REGISTRY.values().stream()
-            .filter(channel -> {
-                try {
-                    return channel.supports(minecraftVersion);
-                } catch (Exception exception) {
-                    Railroad.LOGGER.error("Failed to check if mapping channel {} supports Minecraft version {}",
-                        channel.id(), minecraftVersion.id(), exception);
-                    return false;
-                }
-            })
+        List<MappingChannel> channels = List.copyOf(MappingChannel.REGISTRY.values());
+        List<CompletableFuture<Boolean>> checks = channels.stream()
+            .map(channel -> CompletableFuture.supplyAsync(() -> supports(channel, minecraftVersion)))
             .toList();
+        return IntStream.range(0, channels.size())
+            .filter(index -> checks.get(index).join())
+            .mapToObj(channels::get)
+            .toList();
+    }
+
+    private static boolean supports(MappingChannel channel, MinecraftVersion minecraftVersion) {
+        try {
+            return channel.supports(minecraftVersion);
+        } catch (Exception exception) {
+            Railroad.LOGGER.error("Failed to check if mapping channel {} supports Minecraft version {}",
+                channel.id(), minecraftVersion.id(), exception);
+            return false;
+        }
     }
 
     private static Function<MinecraftVersion, List<String>> fromRepository(

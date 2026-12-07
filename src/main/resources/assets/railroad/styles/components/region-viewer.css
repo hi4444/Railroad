@@ -1,0 +1,159 @@
+.region-viewer {
+    -fx-background-color: -color-surface-editor;
+}
+
+.region-toolbar {
+    -fx-alignment: CENTER_LEFT;
+    -fx-spacing: 6px;
+    -fx-padding: 6px 8px;
+    -fx-background-color: -color-surface-panel;
+    -fx-border-color: transparent transparent -color-border-muted transparent;
+}
+
+.region-search-result,
+.region-status,
+.region-detail-type {
+    -fx-text-fill: -color-fg-muted;
+    -fx-graphic-text-gap: 6px;
+}
+
+.region-status {
+    -fx-padding: 4px 8px;
+    -fx-background-color: -color-surface-panel;
+    -fx-border-color: -color-border-muted transparent transparent transparent;
+}
+
+.region-tree-cell-content {
+    -fx-alignment: CENTER_LEFT;
+    -fx-spacing: 6px;
+}
+
+.region-type-badge {
+    -fx-min-width: 2.4em;
+    -fx-min-height: 1.5em;
+    -fx-alignment: CENTER;
+    -fx-font-family: "JetBrains Mono", "Consolas", "Monospaced";
+    -fx-font-size: 0.8em;
+    -fx-font-weight: bold;
+    -fx-padding: 0 4px;
+    -fx-background-radius: 4px;
+    -fx-text-fill: white;
+    -fx-background-color: #78909c;
+}
+
+.region-type-byte {
+    -fx-background-color: #5c6bc0;
+}
+
+.region-type-short {
+    -fx-background-color: #26a69a;
+}
+
+.region-type-int {
+    -fx-background-color: #1e88e5;
+}
+
+.region-type-long {
+    -fx-background-color: #8e24aa;
+}
+
+.region-type-float {
+    -fx-background-color: #43a047;
+}
+
+.region-type-double {
+    -fx-background-color: #2e7d32;
+}
+
+.region-type-string {
+    -fx-background-color: #ef6c00;
+}
+
+.region-type-byte-array {
+    -fx-background-color: #3949ab;
+}
+
+.region-type-int-array {
+    -fx-background-color: #1565c0;
+}
+
+.region-type-long-array {
+    -fx-background-color: #6a1b9a;
+}
+
+.region-type-list {
+    -fx-background-color: #d81b60;
+}
+
+.region-type-compound {
+    -fx-background-color: #f9a825;
+    -fx-text-fill: #212121;
+}
+
+.region-type-chunk {
+    -fx-background-color: #6d4c41;
+}
+
+.region-type-badge .ikonli-font-icon {
+    -fx-icon-color: white;
+}
+
+.region-key {
+    -fx-font-weight: bold;
+}
+
+.region-value {
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-family: "JetBrains Mono", "Consolas", "Monospaced";
+}
+
+.region-error {
+    -fx-text-fill: -color-danger-fg;
+}
+
+.region-details {
+    -fx-spacing: 6px;
+    -fx-padding: 8px;
+}
+
+.region-path-field,
+.region-snbt-area,
+.region-snbt-area .text,
+.region-code-area,
+.region-code-area .text {
+    -fx-font-family: "JetBrains Mono", "Consolas", "Monospaced";
+}
+
+.region-load-error {
+    -fx-padding: 24px;
+    -fx-text-fill: -color-danger-fg;
+}
+
+.chunk-render-controls {
+    -fx-alignment: CENTER_LEFT;
+    -fx-spacing: 8px;
+    -fx-padding: 4px 8px;
+}
+
+.chunk-render-slice,
+.chunk-render-status {
+    -fx-text-fill: -color-fg-muted;
+}
+
+.chunk-render-slice {
+    -fx-min-width: 6em;
+}
+
+.chunk-render-status {
+    -fx-padding: 4px 8px;
+}
+
+.chunk-render-viewport {
+    -fx-background-color: -color-surface-editor;
+}
+
+.region-view-switch {
+    -fx-alignment: CENTER_LEFT;
+    -fx-spacing: 2px;
+    -fx-padding: 0 6px 0 0;
+}

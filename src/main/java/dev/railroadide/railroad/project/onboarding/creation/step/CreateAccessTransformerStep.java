@@ -35,7 +35,7 @@ public record CreateAccessTransformerStep(FilesService files) implements Creatio
         reporter.info("Creating access transformer...");
 
         Path atPath = ctx.projectDir().resolve("src/main/resources/META-INF/accesstransformer.cfg");
-        files.createFile(atPath);
+        files.createDirectories(atPath.getParent());
         files.writeString(atPath, "# Add your access transformer entries here\n");
     }
 }

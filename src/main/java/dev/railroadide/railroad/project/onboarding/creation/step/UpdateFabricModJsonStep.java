@@ -10,17 +10,24 @@ import dev.railroadide.railroad.project.ProjectContext;
 import dev.railroadide.railroad.project.ProjectData;
 import dev.railroadide.railroad.project.creation.CreationStep;
 import dev.railroadide.railroad.project.creation.ProgressReporter;
-import dev.railroadide.railroad.project.creation.modjson.*;
+import dev.railroadide.railroad.project.creation.modjson.ContactInformation;
+import dev.railroadide.railroad.project.creation.modjson.FabricModJson;
+import dev.railroadide.railroad.project.creation.modjson.Person;
+import dev.railroadide.railroad.project.creation.modjson.VersionRange;
 import dev.railroadide.railroad.project.creation.service.FilesService;
 import dev.railroadide.railroad.project.onboarding.creation.ProjectContextKeys;
+import dev.railroadide.railroad.project.onboarding.creation.StarterProjectRewriter;
 import dev.railroadide.railroad.project.onboarding.keys.FabricProjectKeys;
-import dev.railroadide.railroad.project.onboarding.keys.MavenProjectKeys;
 import dev.railroadide.railroad.project.onboarding.keys.MinecraftProjectKeys;
 import dev.railroadide.railroad.switchboard.pojo.FabricLoaderVersion;
 import dev.railroadide.railroad.switchboard.pojo.MinecraftVersion;
 
 import java.nio.file.Path;
-import java.util.*;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
 
 /**
  * Removes example assets and customizes schema-version-1 Fabric metadata from the onboarding data.
@@ -43,11 +50,8 @@ public record UpdateFabricModJsonStep(FilesService files) implements CreationSte
 
     @Override
     public void run(ProjectContext ctx, ProgressReporter reporter) throws Exception {
-        reporter.info("Deleting assets directory...");
         Path projectDir = ctx.projectDir();
         Path resourcesDir = projectDir.resolve("src/main/resources");
-        files.deleteDirectory(resourcesDir.resolve("assets"));
-
         reporter.info("Updating fabric.mod.json...");
         Path fabricModJson = resourcesDir.resolve("fabric.mod.json");
         String content = files.readString(fabricModJson);
@@ -119,25 +123,17 @@ public record UpdateFabricModJsonStep(FilesService files) implements CreationSte
                     : license.getSpdxId();
                 modJson.setLicense(Collections.singletonList(licenseStr));
 
-                String groupId = ctx.data().getAsString(MavenProjectKeys.GROUP_ID);
-                String mainClass = ctx.data().getAsString(MinecraftProjectKeys.MAIN_CLASS);
-                EntrypointContainer entrypoints = new EntrypointContainer();
-                entrypoints.put("main",
-                    Collections.singletonList(Entrypoint.of(groupId + "." + modId + "." + mainClass)));
-                if (ctx.data().getAsBoolean(FabricProjectKeys.SPLIT_SOURCES, false)) {
-                    entrypoints.put("client",
-                        Collections.singletonList(Entrypoint.of(groupId + "." + modId + "." + mainClass + "Client")));
+                if (!ctx.data().getAsBoolean(FabricProjectKeys.SPLIT_SOURCES, false)) {
+                    if (modJson.getEntrypoints() != null) {
+                        modJson.getEntrypoints().remove("client");
+                    }
+
+                    if (modJson.getMixins() != null) {
+                        modJson.setMixins(modJson.getMixins().stream()
+                            .filter(mixin -> !"client".equals(mixin.getEnvironment()))
+                            .toList());
+                    }
                 }
-
-                modJson.setEntrypoints(entrypoints);
-
-                List<MixinEnvironment> mixinConfigs = new ArrayList<>();
-                mixinConfigs.add(MixinEnvironment.of(modId + ".mixins.json"));
-                if (ctx.data().getAsBoolean(FabricProjectKeys.SPLIT_SOURCES, false)) {
-                    mixinConfigs.add(new MixinEnvironment(modId + ".client.mixins.json", "client"));
-                }
-
-                modJson.setMixins(mixinConfigs);
 
                 Map<String, VersionRange> depends = modJson.getDepends();
                 if (depends == null) {
@@ -164,11 +160,12 @@ public record UpdateFabricModJsonStep(FilesService files) implements CreationSte
 
                 depends.put("fabricloader", VersionRange.gte(loaderVersion.version()));
                 depends.put("minecraft", VersionRange.gteMinor(mcVersion.id()));
+                String fabricApiId = depends.containsKey("fabric-api") ? "fabric-api" : "fabric";
                 if (ctx.data().contains(FabricProjectKeys.FABRIC_API_VERSION)) {
                     String fabricApiVersion = ctx.data().getAsString(FabricProjectKeys.FABRIC_API_VERSION);
-                    depends.put("fabric", VersionRange.gte(fabricApiVersion));
+                    depends.put(fabricApiId, VersionRange.gte(fabricApiVersion));
                 } else {
-                    depends.put("fabric", VersionRange.any());
+                    depends.put(fabricApiId, VersionRange.any());
                     Railroad.LOGGER.warn(
                         "No fabric api version found in context during project creation, setting fabric dependency to '*'.");
                 }
@@ -201,17 +198,19 @@ public record UpdateFabricModJsonStep(FilesService files) implements CreationSte
                         files.createDirectories(parent);
                     }
 
-                    files.writeString(accessWidenerFile, """
-                        accessWidener v2 named
-
-
-                        """.stripIndent());
+                    Path buildScript = projectDir.resolve("build.gradle");
+                    String build = files.readString(buildScript);
+                    files.writeString(buildScript,
+                        StarterProjectRewriter.addFabricAccessWidener(build, resolvedAccessWidenerPath));
+                    files.writeString(accessWidenerFile, build.contains("mappings ")
+                        ? "accessWidener v2 named\n"
+                        : "classTweaker\tv1\tofficial\n");
                 } else {
                     modJson.setAccessWidener(null);
                     ctx.data().remove(FabricProjectKeys.ACCESS_WIDENER_PATH);
                 }
 
-                ContactInformation contact = modJson.getContact();
+                ContactInformation contact = new ContactInformation();
                 if (ctx.data().contains(ProjectData.DefaultKeys.ISSUES_URL)) {
                     contact.setIssues(ctx.data().getAsString(ProjectData.DefaultKeys.ISSUES_URL));
                 }

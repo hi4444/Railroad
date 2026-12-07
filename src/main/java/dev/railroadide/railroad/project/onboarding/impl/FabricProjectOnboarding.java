@@ -27,6 +27,7 @@ import dev.railroadide.railroad.switchboard.SwitchboardRepositories;
 import dev.railroadide.railroad.switchboard.pojo.FabricLoaderVersion;
 import dev.railroadide.railroad.switchboard.pojo.MinecraftVersion;
 import dev.railroadide.railroad.switchboard.repositories.FabricApiVersionRepository;
+import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.binding.BooleanBinding;
 import javafx.beans.property.*;
@@ -173,6 +174,8 @@ public class FabricProjectOnboarding {
     }
 
     private OnboardingStep createProjectDetailsStep() {
+        ObjectProperty<TextField> nameField = new SimpleObjectProperty<>();
+        ObjectProperty<TextField> locationField = new SimpleObjectProperty<>();
         return OnboardingFormStep.builder()
             .id("project_details")
             .title("railroad.project.creation.project_details.title")
@@ -182,13 +185,17 @@ public class FabricProjectOnboarding {
                     FormComponent.textField(ProjectData.DefaultKeys.NAME, "railroad.project.creation.name")
                         .required()
                         .promptText("railroad.project.creation.name.prompt")
-                        .validator(ProjectValidators::validateProjectName),
+                        .bindTextFieldTo(nameField)
+                        .validator(field -> ProjectValidators.validateProjectName(field,
+                            ProjectValidators.textOf(locationField))),
                     "railroad.project.creation.name.info"),
                 described(
                     FormComponent.directoryChooser(ProjectData.DefaultKeys.PATH, "railroad.project.creation.location")
                         .required()
                         .defaultPath(System.getProperty("user.home"))
-                        .validator(ProjectValidators::validateDirectoryPath),
+                        .bindTextFieldTo(locationField)
+                        .validator(field -> ProjectValidators.validateProjectLocation(field,
+                            ProjectValidators.textOf(nameField))),
                     value -> {
                         if (value == null)
                             return null;
@@ -273,10 +280,12 @@ public class FabricProjectOnboarding {
                     "railroad.project.creation.minecraft_version.info"))
             .onEnter(ctx -> {
                 if (availableVersions.isEmpty() || System.currentTimeMillis() > nextInvalidationTime.get()) {
-                    availableVersions.clear();
-                    availableVersions.addAll(getMinecraftVersions());
                     nextInvalidationTime.set(System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(5));
-                    ctx.markForRefresh(MinecraftProjectKeys.MINECRAFT_VERSION);
+                    CompletableFuture.supplyAsync(FabricProjectOnboarding::getMinecraftVersions)
+                        .thenAccept(versions -> Platform.runLater(() -> {
+                            availableVersions.setAll(versions);
+                            ctx.markForRefresh(MinecraftProjectKeys.MINECRAFT_VERSION);
+                        }));
                 }
             })
             .build();
@@ -375,22 +384,22 @@ public class FabricProjectOnboarding {
             .onEnter(ctx -> {
                 MinecraftVersion mcVersion = ctx.get(MinecraftProjectKeys.MINECRAFT_VERSION);
                 if (mcVersion != null) {
-                    try {
-                        CompletableFuture<List<FabricLoaderVersion>> versionsFuture = SwitchboardRepositories.FABRIC_LOADER
-                            .getVersionsFor(mcVersion.id());
-                        CompletableFuture<FabricLoaderVersion> latestFuture = SwitchboardRepositories.FABRIC_LOADER
-                            .getLatestVersionFor(mcVersion.id());
+                    SwitchboardRepositories.FABRIC_LOADER.getVersionsFor(mcVersion.id())
+                        .thenCombine(SwitchboardRepositories.FABRIC_LOADER.getLatestVersionFor(mcVersion.id()),
+                            (versions, latest) -> Map.entry(versions, Optional.ofNullable(latest)))
+                        .whenComplete((loaders, throwable) -> {
+                            if (throwable != null) {
+                                Railroad.LOGGER.error("Failed to fetch Fabric Loader versions for Minecraft {}",
+                                    mcVersion.id(), throwable);
+                                return;
+                            }
 
-                        List<FabricLoaderVersion> versions = versionsFuture.get();
-                        FabricLoaderVersion latest = latestFuture.get();
-                        availableVersions.clear();
-                        availableVersions.addAll(versions);
-                        latestVersionProperty.set(latest);
-                        ctx.markForRefresh(FabricProjectKeys.FABRIC_LOADER_VERSION);
-                    } catch (ExecutionException | InterruptedException exception) {
-                        Railroad.LOGGER.error("Failed to fetch Fabric Loader versions for Minecraft {}", mcVersion.id(),
-                            exception);
-                    }
+                            Platform.runLater(() -> {
+                                availableVersions.setAll(loaders.getKey());
+                                latestVersionProperty.set(loaders.getValue().orElse(null));
+                                ctx.markForRefresh(FabricProjectKeys.FABRIC_LOADER_VERSION);
+                            });
+                        });
                 }
             })
             .build();
@@ -419,17 +428,19 @@ public class FabricProjectOnboarding {
             .onEnter(ctx -> {
                 MinecraftVersion mcVersion = ctx.get(MinecraftProjectKeys.MINECRAFT_VERSION);
                 if (mcVersion != null) {
-                    try {
-                        CompletableFuture<List<String>> versionsFuture = SwitchboardRepositories.FABRIC_API
-                            .getVersionsFor(mcVersion.id());
-                        List<String> versions = versionsFuture.get();
-                        availableVersions.clear();
-                        availableVersions.addAll(versions);
-                        ctx.markForRefresh(FabricProjectKeys.FABRIC_API_VERSION);
-                    } catch (ExecutionException | InterruptedException exception) {
-                        Railroad.LOGGER.error("Failed to fetch Fabric API versions for Minecraft {}", mcVersion.id(),
-                            exception);
-                    }
+                    SwitchboardRepositories.FABRIC_API.getVersionsFor(mcVersion.id())
+                        .whenComplete((versions, throwable) -> {
+                            if (throwable != null) {
+                                Railroad.LOGGER.error("Failed to fetch Fabric API versions for Minecraft {}",
+                                    mcVersion.id(), throwable);
+                                return;
+                            }
+
+                            Platform.runLater(() -> {
+                                availableVersions.setAll(versions);
+                                ctx.markForRefresh(FabricProjectKeys.FABRIC_API_VERSION);
+                            });
+                        });
                 }
             })
             .build();
@@ -656,11 +667,7 @@ public class FabricProjectOnboarding {
 
     private OnboardingStep createOptionalDetailsStep() {
         String configuredAuthor = SettingsHandler.getValue(Settings.DEFAULT_PROJECT_AUTHOR);
-        String defaultAuthor = !isNullOrBlank(configuredAuthor)
-            ? configuredAuthor
-            : Optional.ofNullable(System.getProperty("user.name"))
-                .filter(name -> !isNullOrBlank(name))
-                .orElse("");
+        String defaultAuthor = isNullOrBlank(configuredAuthor) ? "" : configuredAuthor;
 
         return OnboardingFormStep.builder()
             .id("optional_details")

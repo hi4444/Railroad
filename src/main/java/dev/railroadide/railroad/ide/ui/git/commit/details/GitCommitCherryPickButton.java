@@ -105,7 +105,12 @@ public class GitCommitCherryPickButton extends RRButton {
                 return;
             }
 
-            // TODO: Show success notification
+            Platform.runLater(() -> WindowBuilder.createAlert(
+                AlertType.INFO,
+                "railroad.git.commit.details.cherry_pick.success.title",
+                "railroad.git.commit.details.cherry_pick.success.subtitle",
+                "railroad.git.commit.details.cherry_pick.success.content")
+                .build());
         });
     }
 

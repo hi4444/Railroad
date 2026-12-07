@@ -1,5 +1,6 @@
 package dev.railroadide.railroad.project;
 
+import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.project.creation.CreationStep;
 import dev.railroadide.railroad.project.creation.ProgressReporter;
 import lombok.Getter;
@@ -34,7 +35,7 @@ public class ProjectCreationPipeline {
         for (int i = 0; i < steps.size(); i++) {
             CreationStep step = steps.get(i);
             reporter.progress(i, steps.size());
-            reporter.info("→ " + step.translationKey());
+            reporter.info("→ " + L18n.localize(step.translationKey()));
             step.run(ctx, reporter);
         }
 

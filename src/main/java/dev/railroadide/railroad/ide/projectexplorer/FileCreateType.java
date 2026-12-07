@@ -13,6 +13,10 @@ public enum FileCreateType {
      */
     FOLDER,
     /**
+     * Creates a Java package as nested directories.
+     */
+    PACKAGE,
+    /**
      * Creates a Java class source file.
      */
     JAVA_CLASS,
@@ -23,5 +27,9 @@ public enum FileCreateType {
     /**
      * Creates a plain text file.
      */
-    TXT
+    TXT,
+    /**
+     * Creates a Minecraft resource or data file, such as a model, recipe or loot table.
+     */
+    MINECRAFT_RESOURCE
 }

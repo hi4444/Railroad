@@ -1,7 +1,14 @@
 package dev.railroadide.railroad.project;
 
+import java.lang.invoke.MethodType;
 import java.nio.file.Path;
-import java.util.*;
+import java.util.Collection;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
@@ -63,10 +70,12 @@ public final class ProjectData {
      * @param <T> the expected value type
      * @return the typed value, or {@code defaultValue} when no matching value is stored
      */
+    @SuppressWarnings("unchecked")
     public <T> T getOrDefault(String key, T defaultValue, Class<T> type) {
         Object value = data.get(key);
-        if (type.isInstance(value))
-            return type.cast(value);
+        Class<?> boxed = type.isPrimitive() ? MethodType.methodType(type).wrap().returnType() : type;
+        if (boxed.isInstance(value))
+            return (T) value;
 
         return defaultValue;
     }

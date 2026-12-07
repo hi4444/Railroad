@@ -4,10 +4,10 @@ import dev.railroadide.railroad.command.CommandContext;
 import dev.railroadide.railroad.command.CommandMenuItems;
 import dev.railroadide.railroad.command.GradleCommands;
 import dev.railroadide.railroad.ide.runconfig.RunConfiguration;
+import dev.railroadide.railroad.ide.runconfig.defaults.ProjectJdks;
 import dev.railroadide.railroad.ide.runconfig.RunConfigurationManager;
 import dev.railroadide.railroad.ide.runconfig.RunConfigurationTypes;
 import dev.railroadide.railroad.ide.runconfig.defaults.data.GradleRunConfigurationData;
-import dev.railroadide.railroad.java.JDKManager;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.ui.localized.LocalizedMenuItem;
 import dev.railroadide.railroadplugin.dto.RailroadGradleTask;
@@ -89,7 +89,7 @@ public class GradleTaskContextMenu extends ContextMenu {
 
         configurationData.setGradleProjectPath(module.getGradleProject().getProjectDirectory().toPath());
         configurationData.setTask(task.getName());
-        configurationData.setJavaHome(JDKManager.getDefaultJDK());
+        configurationData.setJavaHome(ProjectJdks.defaultFor(module.getJavaLanguageSettings()));
         configurationData.setName(module.getName() + " [" + task.getName() + "]");
 
         var runConfiguration = new RunConfiguration<>(RunConfigurationTypes.GRADLE, configurationData);

@@ -71,6 +71,20 @@ public final class Settings {
             .build());
 
     /**
+     * Whether autocomplete requires the typed letters to match the case of a candidate name.
+     */
+    public static final Setting<Boolean> AUTOCOMPLETE_CASE_SENSITIVE = registerSetting(
+        Setting.builder(Boolean.class, "railroad:autocomplete_case_sensitive")
+            .treePath("editor")
+            .category(SettingCategory.simple("railroad:editor.typing"))
+            .title("railroad.settings.editor.autocomplete_case_sensitive.title")
+            .description("railroad.settings.editor.autocomplete_case_sensitive.description")
+            .codec(DefaultSettingCodecs.BOOLEAN)
+            .defaultValue(false)
+            .canBeNull(false)
+            .build());
+
+    /**
      * Whether moving the caret or editing a call shows its parameters automatically.
      */
     public static final Setting<Boolean> AUTOMATIC_PARAMETER_HINTS = registerSetting(
@@ -141,6 +155,30 @@ public final class Settings {
             .category(SettingCategory.simple("railroad:ide.project_explorer"))
             .codec(DefaultSettingCodecs.BOOLEAN)
             .defaultValue(false)
+            .canBeNull(false)
+            .build());
+
+    /**
+     * Whether buttons and other controls show their hover text (tooltips).
+     */
+    public static final Setting<Boolean> SHOW_HOVER_TEXT = registerSetting(
+        Setting.builder(Boolean.class, "railroad:show_hover_text")
+            .treePath("appearance")
+            .category(SettingCategory.simple("railroad:appearance.hover_text"))
+            .codec(DefaultSettingCodecs.BOOLEAN)
+            .defaultValue(true)
+            .canBeNull(false)
+            .build());
+
+    /**
+     * Whether the music sequencer plays a short pop when a note is deleted.
+     */
+    public static final Setting<Boolean> MUSIC_SEQUENCER_NOTE_DELETE_SOUND = registerSetting(
+        Setting.builder(Boolean.class, "railroad:note_delete_sound")
+            .treePath("music_sequencer")
+            .category(SettingCategory.simple("railroad:ide.music_sequencer"))
+            .codec(DefaultSettingCodecs.BOOLEAN)
+            .defaultValue(true)
             .canBeNull(false)
             .build());
 
@@ -474,6 +512,20 @@ public final class Settings {
             .build());
 
     /**
+     * Whether Backspace removes indentation in steps.
+     */
+    public static final Setting<Boolean> SMART_BACKSPACE = registerSetting(
+        Setting.builder(Boolean.class, "railroad:smart_backspace")
+            .treePath("editor")
+            .category(SettingCategory.simple("railroad:editor.indentation"))
+            .title("railroad.settings.ide.code_style.smart_backspace.title")
+            .description("railroad.settings.ide.code_style.smart_backspace.description")
+            .codec(DefaultSettingCodecs.BOOLEAN)
+            .defaultValue(false)
+            .canBeNull(false)
+            .build());
+
+    /**
      * Font family used by editor controls.
      */
     public static final Setting<String> EDITOR_FONT_FAMILY = registerSetting(
@@ -507,6 +559,18 @@ public final class Settings {
             .category(SettingCategory.simple("railroad:ide.status_bar"))
             .codec(SettingCodecs.CARET_POSITION_FORMAT)
             .defaultValue(CaretPositionFormat.COLON)
+            .build());
+
+    /**
+     * Maximum nesting depth accepted when parsing binary NBT or SNBT.
+     */
+    public static final Setting<Integer> NBT_MAX_DEPTH = registerSetting(
+        Setting.builder(Integer.class, "railroad:nbt_max_depth")
+            .treePath("minecraft")
+            .category(SettingCategory.simple("railroad:minecraft.nbt"))
+            .codec(DefaultSettingCodecs.NON_NEGATIVE_INTEGER)
+            .defaultValue(512)
+            .canBeNull(false)
             .build());
 
     /**

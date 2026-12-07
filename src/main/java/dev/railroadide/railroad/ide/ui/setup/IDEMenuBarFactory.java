@@ -129,6 +129,21 @@ public final class IDEMenuBarFactory {
         var findPreviousItem = CommandMenuItems.create(EditCommands.FIND_PREVIOUS,
             () -> CommandContext.forProject(project, menuBar));
 
+        var toggleLineCommentItem = CommandMenuItems.create(Commands.TOGGLE_LINE_COMMENT,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+        var toggleBlockCommentItem = CommandMenuItems.create(Commands.TOGGLE_BLOCK_COMMENT,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+        var duplicateLinesItem = CommandMenuItems.create(Commands.DUPLICATE_LINES,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+        var deleteLinesItem = CommandMenuItems.create(Commands.DELETE_LINES,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+        var moveLinesUpItem = CommandMenuItems.create(Commands.MOVE_LINES_UP,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+        var moveLinesDownItem = CommandMenuItems.create(Commands.MOVE_LINES_DOWN,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+        var joinLinesItem = CommandMenuItems.create(Commands.JOIN_LINES,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+
         LocalizedMenu toolWindowsMenu = createToolWindowsMenu(project, menuBar, workspaceActions);
 
         var navigateBackItem = CommandMenuItems.create(Commands.NAVIGATE_BACK,
@@ -247,6 +262,10 @@ public final class IDEMenuBarFactory {
             () -> CommandContext.forProject(project, menuBar));
         pluginsItem.setGraphic(new FontIcon(FontAwesomeSolid.PUZZLE_PIECE));
 
+        var musicEditorItem = CommandMenuItems.create(Commands.OPEN_MUSIC_EDITOR,
+            () -> CommandContext.forProject(project, menuBar));
+        musicEditorItem.setGraphic(new FontIcon(FontAwesomeSolid.MUSIC));
+
         var terminalItem = CommandMenuItems.create(Commands.toggleDockItem(IDEDockItem.TERMINAL),
             () -> CommandContext.withArgument(project, menuBar, workspaceActions));
         terminalItem.setGraphic(new FontIcon(FontAwesomeSolid.TERMINAL));
@@ -264,6 +283,14 @@ public final class IDEMenuBarFactory {
             cutItem,
             copyItem,
             pasteItem,
+            new SeparatorMenuItem(),
+            toggleLineCommentItem,
+            toggleBlockCommentItem,
+            duplicateLinesItem,
+            deleteLinesItem,
+            moveLinesUpItem,
+            moveLinesDownItem,
+            joinLinesItem,
             new SeparatorMenuItem(),
             findItem,
             replaceItem,
@@ -313,7 +340,7 @@ public final class IDEMenuBarFactory {
         runMenu.getStyleClass().add("rr-menu");
 
         var toolsMenu = new LocalizedMenu("railroad.menu.tools");
-        toolsMenu.getItems().addAll(settingsItem, pluginsItem, terminalItem);
+        toolsMenu.getItems().addAll(settingsItem, pluginsItem, terminalItem, musicEditorItem);
         toolsMenu.getStyleClass().add("rr-menu");
 
         menuBar.getMenus().addAll(0, List.of(fileMenu, editMenu, viewMenu, refactorMenu, runMenu, toolsMenu));

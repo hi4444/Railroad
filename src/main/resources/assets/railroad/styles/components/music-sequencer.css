@@ -1,0 +1,37 @@
+.music-sequencer {
+    -fx-background-color: -color-surface-editor;
+}
+
+.music-sequencer-toolbar {
+    -fx-alignment: CENTER_LEFT;
+    -fx-spacing: 6px;
+    -fx-padding: 6px 8px;
+    -fx-background-color: -color-surface-panel;
+    -fx-border-color: transparent transparent -color-border-muted transparent;
+}
+
+.music-sequencer-status {
+    -fx-alignment: CENTER_LEFT;
+    -fx-spacing: 12px;
+    -fx-padding: 4px 8px;
+    -fx-background-color: -color-surface-panel;
+    -fx-border-color: -color-border-muted transparent transparent transparent;
+}
+
+.music-sequencer-status .label,
+.music-sequencer-hint {
+    -fx-text-fill: -color-fg-muted;
+}
+
+.piano-roll {
+    -fx-background-color: -color-surface-editor;
+}
+
+.piano-roll-text {
+    -fx-text-fill: -color-fg-default;
+}
+
+.music-sequencer-error {
+    -fx-padding: 24px;
+    -fx-text-fill: -color-danger-fg;
+}

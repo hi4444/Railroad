@@ -58,6 +58,10 @@ processResources {
     filesMatching('railroad-version.properties') {
         expand(applicationVersion: project.version)
     }
+
+    from(rootProject.file('THIRD_PARTY_NOTICES.md')) {
+        into 'META-INF'
+    }
 }
 
 def railroadJvmArgs = [
@@ -105,6 +109,7 @@ dependencies {
     annotationProcessor 'org.kordamp.jipsy:jipsy-annotations:1.2.0'
     implementation 'org.jetbrains:annotations:26.0.2-1'
     implementation 'com.google.code.gson:gson:2.13.2'
+    implementation 'org.jcraft:jorbis:0.0.17'
     implementation 'com.squareup.okhttp3:okhttp:5.2.1'
     implementation 'org.json:json:20250517'
     implementation 'io.github.palexdev:materialfx:11.17.0'
@@ -120,7 +125,6 @@ dependencies {
     implementation 'io.github.bonede:tree-sitter-java:0.23.4'
     implementation 'org.reflections:reflections:0.10.2'
     implementation 'org.ow2.asm:asm:9.9'
-    implementation 'org.eclipse.jdt:org.eclipse.jdt.core:3.43.0'
     implementation 'com.github.erosb:everit-json-schema:1.14.6'
     implementation 'org.apache.commons:commons-compress:1.28.0'
     implementation 'org.apache.commons:commons-text:1.14.0'
@@ -155,6 +159,7 @@ dependencies {
 
     testImplementation 'org.junit.jupiter:junit-jupiter-api:6.0.0'
     testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:6.0.0'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.0.0'
     testRuntimeOnly 'org.projectlombok:lombok:1.18.42'
 }
 

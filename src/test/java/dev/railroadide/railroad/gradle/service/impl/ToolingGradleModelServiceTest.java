@@ -1,12 +1,14 @@
 package dev.railroadide.railroad.gradle.service.impl;
 
 import dev.railroadide.railroad.gradle.GradleEnvironment;
+import dev.railroadide.railroad.DefaultGradleEnvironment;
 import dev.railroadide.railroad.gradle.model.GradleBuildModel;
 import dev.railroadide.railroad.gradle.model.PersistedGradleModelStore;
 import dev.railroadide.railroad.gradle.service.task.GradleTaskExecutionRequest;
 import dev.railroadide.railroad.java.JDK;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.project.RailroadProject;
+import dev.railroadide.railroadplugin.dto.impl.BasicRailroadModule;
 import dev.railroadide.railroadplugin.dto.impl.BasicRailroadProject;
 import javafx.scene.image.WritableImage;
 import org.junit.jupiter.api.BeforeEach;
@@ -87,6 +89,29 @@ public class ToolingGradleModelServiceTest {
     }
 
     @Test
+    public void savesDuringAnImportShareOneFollowUpEvenIfTheFirstImportFails() throws IOException {
+        store.save(root, model(), IMPORT_STARTED);
+        var environment = new DefaultGradleEnvironment(project, temp.resolve("missing-installation"),
+            project.getGradleManager().getGradleSettings());
+        var service = new ToolingGradleModelService(project, environment, executor, store);
+        GradleBuildModel previous = service.getCachedModel().orElseThrow();
+        CompletableFuture<GradleBuildModel> first = service.refreshModel(true);
+        CompletableFuture<GradleBuildModel> followUp = service.refreshModel(true);
+        assertNotSame(first, followUp);
+        assertSame(followUp, service.refreshModel(true));
+        assertEquals(1, submittedImports.size());
+
+        submittedImports.removeFirst().run();
+        assertTrue(first.isCompletedExceptionally());
+        assertFalse(followUp.isDone());
+        assertEquals(1, submittedImports.size());
+        submittedImports.removeFirst().run();
+        assertTrue(followUp.isCompletedExceptionally());
+        assertTrue(submittedImports.isEmpty());
+        assertSame(previous, service.getCachedModel().orElseThrow());
+    }
+
+    @Test
     public void unreadablePersistedModelFallsBackToImport() throws IOException {
         store.save(root, model(), IMPORT_STARTED);
         try (var files = Files.list(temp.resolve("models"))) {
@@ -99,6 +124,33 @@ public class ToolingGradleModelServiceTest {
 
         assertEquals(Optional.empty(), service.getCachedModel());
         assertFalse(service.refreshModel(false).isDone());
+    }
+
+    @Test
+    public void fabricModelIsOnlyRequestedForBuildsWithAFabricMod() throws IOException {
+        var plainProject = new BasicRailroadProject("build", null, null, List.of(), null);
+
+        assertFalse(ToolingGradleModelService.isFabricBuild(root, plainProject));
+
+        Path resources = Files.createDirectories(root.resolve("src/main/resources"));
+        Files.writeString(resources.resolve("fabric.mod.json"), "{}");
+
+        assertTrue(ToolingGradleModelService.isFabricBuild(root, plainProject));
+    }
+
+    @Test
+    public void fabricModInASubprojectCountsAsAFabricBuild() throws IOException {
+        Path subproject = Files.createDirectories(root.resolve("fabric"));
+        var module = new BasicRailroadModule("fabric", null, ":fabric", subproject.toFile(), null, null, null,
+            List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), null, null, List.of());
+        var multiProject = new BasicRailroadProject("build", null, null, List.of(module), null);
+
+        assertFalse(ToolingGradleModelService.isFabricBuild(root, multiProject));
+
+        Path resources = Files.createDirectories(subproject.resolve("src/main/resources"));
+        Files.writeString(resources.resolve("fabric.mod.json"), "{}");
+
+        assertTrue(ToolingGradleModelService.isFabricBuild(root, multiProject));
     }
 
     private GradleBuildModel model() {
