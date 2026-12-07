@@ -23,7 +23,11 @@ import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.plugin.spi.event.EventBus;
 import dev.railroadide.railroad.plugin.spi.events.ApplicationStartEvent;
 import dev.railroadide.railroad.plugin.spi.events.ApplicationStopEvent;
-import dev.railroadide.railroad.project.*;
+import dev.railroadide.railroad.project.LicenseRegistry;
+import dev.railroadide.railroad.project.MappingChannelRegistry;
+import dev.railroadide.railroad.project.ProjectManager;
+import dev.railroadide.railroad.project.ProjectTypeRegistry;
+import dev.railroadide.railroad.project.RailroadProject;
 import dev.railroadide.railroad.project.facet.Facet;
 import dev.railroadide.railroad.project.facet.FacetTypeAdapter;
 import dev.railroadide.railroad.settings.Settings;
@@ -35,6 +39,7 @@ import dev.railroadide.railroad.utility.ShutdownHooks;
 import dev.railroadide.railroad.utility.json.LocalDateTimeTypeAdapter;
 import dev.railroadide.railroad.utility.json.PathTypeAdapter;
 import dev.railroadide.railroad.vcs.RepositoryManager;
+import dev.railroadide.railroad.ui.HoverTextVisibility;
 import dev.railroadide.railroad.vcs.git.GitLog;
 import dev.railroadide.railroad.vcs.git.util.GitUtils;
 import dev.railroadide.railroad.welcome.WelcomePane;
@@ -196,6 +201,7 @@ public class Railroad extends Application {
     @Override
     public void start(Stage primaryStage) {
         hostServices = getHostServices();
+        HoverTextVisibility.install();
 
         if (startupException != null) {
             WindowBuilder.createExceptionAlert(

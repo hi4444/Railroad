@@ -8,8 +8,10 @@ import dev.railroadide.railroad.switchboard.SwitchboardRepositories;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 
 /**
  * Provides the built-in mapping channels supported by Railroad.
@@ -103,17 +105,24 @@ public class MappingChannelRegistry {
      * @return the registered mapping channels that support the version
      */
     public static List<MappingChannel> findValidMappingChannels(MinecraftVersion minecraftVersion) {
-        return MappingChannel.REGISTRY.values().stream()
-            .filter(channel -> {
-                try {
-                    return channel.supports(minecraftVersion);
-                } catch (Exception exception) {
-                    Railroad.LOGGER.error("Failed to check if mapping channel {} supports Minecraft version {}",
-                        channel.id(), minecraftVersion.id(), exception);
-                    return false;
-                }
-            })
+        List<MappingChannel> channels = List.copyOf(MappingChannel.REGISTRY.values());
+        List<CompletableFuture<Boolean>> checks = channels.stream()
+            .map(channel -> CompletableFuture.supplyAsync(() -> supports(channel, minecraftVersion)))
             .toList();
+        return IntStream.range(0, channels.size())
+            .filter(index -> checks.get(index).join())
+            .mapToObj(channels::get)
+            .toList();
+    }
+
+    private static boolean supports(MappingChannel channel, MinecraftVersion minecraftVersion) {
+        try {
+            return channel.supports(minecraftVersion);
+        } catch (Exception exception) {
+            Railroad.LOGGER.error("Failed to check if mapping channel {} supports Minecraft version {}",
+                channel.id(), minecraftVersion.id(), exception);
+            return false;
+        }
     }
 
     private static Function<MinecraftVersion, List<String>> fromRepository(

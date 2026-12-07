@@ -5,7 +5,12 @@ import dev.railroadide.railroad.Services;
 import dev.railroadide.railroad.form.FormComponent;
 import dev.railroadide.railroad.form.FormComponentBuilder;
 import dev.railroadide.railroad.form.ui.InformativeLabeledHBox;
-import dev.railroadide.railroad.project.*;
+import dev.railroadide.railroad.project.DisplayTest;
+import dev.railroadide.railroad.project.License;
+import dev.railroadide.railroad.project.LicenseRegistry;
+import dev.railroadide.railroad.project.MappingChannelRegistry;
+import dev.railroadide.railroad.project.ProjectData;
+import dev.railroadide.railroad.project.ProjectTypeRegistry;
 import dev.railroadide.railroad.project.creation.ProjectCreationService;
 import dev.railroadide.railroad.project.creation.ProjectServiceRegistry;
 import dev.railroadide.railroad.project.creation.service.GradleService;
@@ -30,7 +35,12 @@ import dev.railroadide.railroad.welcome.project.ui.widget.StarableListCell;
 import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.binding.BooleanBinding;
-import javafx.beans.property.*;
+import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.ObjectProperty;
+import javafx.beans.property.SimpleBooleanProperty;
+import javafx.beans.property.SimpleObjectProperty;
+import javafx.beans.property.SimpleStringProperty;
+import javafx.beans.property.StringProperty;
 import javafx.beans.value.ChangeListener;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
@@ -42,8 +52,17 @@ import org.apache.commons.collections.ListUtils;
 
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.*;
-import java.util.concurrent.*;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -51,7 +70,6 @@ import javafx.scene.Parent;
 
 // TODO: Make it so the display test and client side only options are only shown for versions that support it
 // TODO: Make it so the display test and client side only options are in their own steps
-// TODO: Fix the comboboxes not being immediately populated and instead having the data fetched completely async
 /**
  * Collects NeoForge project settings and starts project creation when onboarding finishes.
  */
@@ -196,6 +214,8 @@ public class NeoforgeProjectOnboarding {
     }
 
     private OnboardingStep createProjectDetailsStep() {
+        ObjectProperty<TextField> nameField = new SimpleObjectProperty<>();
+        ObjectProperty<TextField> locationField = new SimpleObjectProperty<>();
         return OnboardingFormStep.builder()
             .id("project_details")
             .title("railroad.project.creation.project_details.title")
@@ -205,13 +225,17 @@ public class NeoforgeProjectOnboarding {
                     FormComponent.textField(ProjectData.DefaultKeys.NAME, "railroad.project.creation.name")
                         .required()
                         .promptText("railroad.project.creation.name.prompt")
-                        .validator(ProjectValidators::validateProjectName),
+                        .bindTextFieldTo(nameField)
+                        .validator(field -> ProjectValidators.validateProjectName(field,
+                            ProjectValidators.textOf(locationField))),
                     "railroad.project.creation.name.info"),
                 described(
                     FormComponent.directoryChooser(ProjectData.DefaultKeys.PATH, "railroad.project.creation.location")
                         .required()
                         .defaultPath(System.getProperty("user.home"))
-                        .validator(ProjectValidators::validateDirectoryPath),
+                        .bindTextFieldTo(locationField)
+                        .validator(field -> ProjectValidators.validateProjectLocation(field,
+                            ProjectValidators.textOf(nameField))),
                     value -> {
                         if (value == null)
                             return null;
@@ -610,11 +634,7 @@ public class NeoforgeProjectOnboarding {
 
     private OnboardingStep createOptionalDetailsStep() {
         String configuredAuthor = SettingsHandler.getValue(Settings.DEFAULT_PROJECT_AUTHOR);
-        String defaultAuthor = !isNullOrBlank(configuredAuthor)
-            ? configuredAuthor
-            : Optional.ofNullable(System.getProperty("user.name"))
-                .filter(name -> !isNullOrBlank(name))
-                .orElse("");
+        String defaultAuthor = isNullOrBlank(configuredAuthor) ? "" : configuredAuthor;
 
         return OnboardingFormStep.builder()
             .id("optional_details")

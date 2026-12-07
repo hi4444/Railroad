@@ -2,12 +2,10 @@ package dev.railroadide.railroad.minecraft.music;
 
 import dev.railroadide.railroad.AppResources;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -20,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 public class SampledInstrumentTest {
     /**
-     * Every recording an instrument names is packaged, and so are the credits its license asks for.
+     * Every recording an instrument names is packaged, along with the list of where the recordings came from.
      */
     @Test
     public void everyRecordingShips() throws IOException {
@@ -33,8 +31,8 @@ public class SampledInstrumentTest {
             }
         }
 
-        try (InputStream credits = AppResources.getResourceAsStream("sounds/instruments/CREDITS.txt")) {
-            assertNotNull(credits);
+        try (InputStream sources = AppResources.getResourceAsStream("sounds/instruments/SOURCES.txt")) {
+            assertNotNull(sources);
         }
     }
 
@@ -46,9 +44,10 @@ public class SampledInstrumentTest {
         SampledInstrument piano = SampledInstrument.PIANO;
         assertEquals("sounds/instruments/piano/C4.ogg", piano.resourcePath(piano.nearestSamplePitch(60)));
         assertEquals("sounds/instruments/piano/C4.ogg", piano.resourcePath(piano.nearestSamplePitch(61)));
-        assertEquals("sounds/instruments/piano/Ds4.ogg", piano.resourcePath(piano.nearestSamplePitch(62)));
+        assertEquals("sounds/instruments/piano/C4.ogg", piano.resourcePath(piano.nearestSamplePitch(62)));
+        assertEquals("sounds/instruments/piano/E4.ogg", piano.resourcePath(piano.nearestSamplePitch(63)));
         assertEquals(24, piano.nearestSamplePitch(0));
-        assertEquals(108, piano.nearestSamplePitch(127));
+        assertEquals(104, piano.nearestSamplePitch(127));
     }
 
     /**
@@ -85,13 +84,18 @@ public class SampledInstrumentTest {
     }
 
     /**
-     * Exporting to a resource pack can place the instrument credits beside the song.
+     * The recordings are all public domain, so music made with them can be shared without crediting anyone.
      */
     @Test
-    public void creditsAreWrittenToResourcePacks(@TempDir Path root) throws IOException {
-        Path credits = ResourcePackSoundExporter.writeInstrumentCredits(root, "mymod");
-        assertEquals(root.resolve("assets/mymod/sounds").resolve(ResourcePackSoundExporter.CREDITS_FILE), credits);
-        assertTrue(Files.readString(credits).contains("tonejs-instruments"));
+    public void recordingsNeedNoCredit() throws IOException {
+        try (InputStream stream = AppResources.getResourceAsStream("sounds/instruments/SOURCES.txt")) {
+            var sources = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+            assertTrue(sources.contains("No credit is required"));
+            assertFalse(sources.contains("Attribution"));
+            assertFalse(sources.contains("CC-BY"));
+            assertEquals(SampledInstrument.values().length, sources.lines()
+                .filter(line -> line.startsWith("- ")).count());
+        }
     }
 
     private static double peak(float[] samples, int start, int length) {

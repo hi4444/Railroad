@@ -1,5 +1,6 @@
 package dev.railroadide.railroad.ide.language.impl;
 
+import dev.railroadide.railroad.ide.diagnostics.JsonDiagnosticsProvider;
 import dev.railroadide.railroad.ide.language.BaseLanguageSupport;
 import dev.railroadide.railroad.ide.language.EditorOpenView;
 import dev.railroadide.railroad.ide.sst.document.api.DocumentId;
@@ -14,7 +15,7 @@ import dev.railroadide.railroad.ide.sst.provider.api.*;
 import dev.railroadide.railroad.ide.language.LanguageCapabilities;
 
 /**
- * Provides JSON text editing with JSON syntax highlighting.
+ * Provides JSON text editing with JSON syntax highlighting and syntax errors.
  */
 public final class JsonLanguageSupport extends BaseLanguageSupport {
     /**
@@ -26,13 +27,15 @@ public final class JsonLanguageSupport extends BaseLanguageSupport {
 
     @Override
     public Set<CapabilityKey<?>> supportedCapabilities() {
-        return Set.of(LanguageCapabilities.HIGHLIGHTING);
+        return Set.of(LanguageCapabilities.HIGHLIGHTING, SstCapabilities.DIAGNOSTICS);
     }
 
     @Override
     public LanguageSession openSession(LanguageSessionContext context) {
         return new LanguageSession(CapabilityRegistry.builder()
-            .add(LanguageCapabilities.HIGHLIGHTING, JsonSyntaxHighlighting::computeHighlighting).build());
+            .add(LanguageCapabilities.HIGHLIGHTING, JsonSyntaxHighlighting::computeHighlighting)
+            .add(SstCapabilities.DIAGNOSTICS, new JsonDiagnosticsProvider())
+            .build());
     }
 
     @Override

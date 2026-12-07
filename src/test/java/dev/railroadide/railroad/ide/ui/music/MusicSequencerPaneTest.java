@@ -134,6 +134,37 @@ public class MusicSequencerPaneTest {
         assertFalse(Files.exists(file));
     }
 
+    /**
+     * The music editor opened from the Tools menu has no file: saving writes nothing anywhere, and closing is safe.
+     */
+    @Test
+    public void untitledSongsWriteNoFiles(@TempDir Path directory) throws Exception {
+        onFxThread(() -> {
+            var pane = MusicSequencerPane.untitled(directory);
+            assertNull(pane.getFile());
+            assertEquals(1, pane.getSong().instruments().size());
+            pane.getSong().addNote(new SequencerSong.Note(0, 4, 64, 0, 100));
+            pane.edited();
+            pane.save();
+            pane.close();
+            pane.close();
+            return null;
+        });
+
+        try (var files = Files.list(directory)) {
+            assertEquals(0, files.count());
+        }
+    }
+
+    /**
+     * Music editor tabs after the first are numbered.
+     */
+    @Test
+    public void musicEditorTabsAreNumbered() {
+        assertFalse(MusicEditorTabs.title(1).isBlank());
+        assertEquals(MusicEditorTabs.title(1) + " 2", MusicEditorTabs.title(2));
+    }
+
     private static <T> T onFxThread(Callable<T> action) throws Exception {
         var task = new FutureTask<>(action);
         Platform.runLater(task);

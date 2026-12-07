@@ -29,10 +29,6 @@ public enum FileCreateType {
      */
     TXT,
     /**
-     * Creates an empty music sequence for the piano-roll sequencer.
-     */
-    MUSIC_SEQUENCE,
-    /**
      * Creates a Minecraft resource or data file, such as a model, recipe or loot table.
      */
     MINECRAFT_RESOURCE

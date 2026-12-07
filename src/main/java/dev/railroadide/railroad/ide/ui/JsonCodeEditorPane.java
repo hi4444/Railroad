@@ -1,6 +1,5 @@
 package dev.railroadide.railroad.ide.ui;
 
-import dev.railroadide.railroad.Railroad;
 import dev.railroadide.railroad.ide.sst.document.api.DocumentId;
 import dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorConfig;
 import dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorPane;
@@ -11,8 +10,8 @@ import javafx.collections.FXCollections;
 import javafx.collections.MapChangeListener;
 import javafx.collections.ObservableMap;
 import javafx.geometry.Point2D;
+import javafx.scene.control.IndexRange;
 import javafx.scene.control.Label;
-import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseEvent;
 import javafx.stage.Popup;
@@ -25,7 +24,6 @@ import org.fxmisc.richtext.model.StyleSpans;
 import org.fxmisc.richtext.model.StyleSpansBuilder;
 import org.json.JSONException;
 import org.json.JSONObject;
-import org.json.JSONTokener;
 
 import java.nio.file.Path;
 import java.util.*;
@@ -40,17 +38,6 @@ public class JsonCodeEditorPane extends CodeEditorPane {
      */
     public static final String LANGUAGE_ID = "json";
 
-    private static final String DEFAULT_SCHEMA = """
-        {
-          "$schema": "http://json-schema.org/draft-07/schema",
-          "type": "object",
-          "properties": {
-            "name": {"type": "string"},
-            "version": {"type": "string"}
-          },
-          "required": ["name", "version"]
-        }
-        """;
     private final ObservableMap<ValidationException, ValidationEntry> errors = FXCollections.observableHashMap();
     private Schema schema;
 
@@ -65,9 +52,7 @@ public class JsonCodeEditorPane extends CodeEditorPane {
     public JsonCodeEditorPane(Project project, DocumentId documentId, Path item, CodeEditorConfig config) {
         super(project, documentId, item, config);
         autoInsertPairs();
-        autoIndentOnEnter();
 
-        loadDefaultSchema();
         setupSchemaValidation();
         errors.addListener((MapChangeListener<ValidationException, ValidationEntry>) change -> {
             if (change.wasRemoved()) {
@@ -78,6 +63,9 @@ public class JsonCodeEditorPane extends CodeEditorPane {
 
     private void autoInsertPairs() {
         addEventFilter(KeyEvent.KEY_TYPED, event -> {
+            if (event.isConsumed() || !isEditable())
+                return;
+
             String ch = event.getCharacter();
             if (ch == null || ch.isEmpty())
                 return;
@@ -125,56 +113,23 @@ public class JsonCodeEditorPane extends CodeEditorPane {
         return inString;
     }
 
-    private void autoIndentOnEnter() {
-        addEventFilter(KeyEvent.KEY_PRESSED, event -> {
-            if (event.getCode() != KeyCode.ENTER)
-                return;
-
-            int pos = getCaretPosition();
-            String text = getText();
-
-            String before = text.substring(0, pos);
-            String after = text.substring(pos);
-
-            int lineStart = before.lastIndexOf('\n') + 1;
-            var baseIndent = new StringBuilder();
-            while (lineStart < before.length()) {
-                char c = before.charAt(lineStart);
-                if (c == ' ' || c == '\t') {
-                    baseIndent.append(c);
-                    lineStart++;
-                } else
-                    break;
-
-            }
-
-            char prev = pos > 0 ? before.charAt(pos - 1) : '\0';
-            char next = !after.isEmpty() ? after.charAt(0) : '\0';
-
-            boolean special = (prev == '{' && next == '}') || (prev == '[' && next == ']');
-            if (special) {
-                String indent = baseIndent.toString();
-                String inner = indent + "    ";
-                String insertion = "\n" + inner + "\n" + indent;
-                replaceText(pos, pos, insertion);
-                moveTo(pos + 1 + inner.length());
-            } else {
-                var indent = new StringBuilder(baseIndent);
-                if (prev == '{' || prev == '[') {
-                    indent.append("    ");
-                }
-
-                if ((next == '}' || next == ']') && indent.length() >= 4 && prev != '{' && prev != '[') {
-                    indent.setLength(indent.length() - 4);
-                }
-
-                String insertion = "\n" + indent;
-                replaceText(pos, pos, insertion);
-                moveTo(pos + insertion.length());
-            }
-
-            event.consume();
-        });
+    @Override
+    protected void insertNewline(IndexRange selection, String indentation) {
+        int start = selection.getStart();
+        int end = selection.getEnd();
+        char previous = start > 0 ? getText(start - 1, start).charAt(0) : '\0';
+        char next = end < getLength() ? getText(end, end + 1).charAt(0) : '\0';
+        String bracketIndentation = "    ";
+        if ((previous == '{' && next == '}') || (previous == '[' && next == ']')) {
+            splitBracketPair(selection, indentation, indentation + bracketIndentation);
+        } else if (previous == '{' || previous == '[') {
+            super.insertNewline(selection, indentation + bracketIndentation);
+        } else if ((next == '}' || next == ']') && indentation.length() >= bracketIndentation.length()) {
+            super.insertNewline(selection,
+                indentation.substring(0, indentation.length() - bracketIndentation.length()));
+        } else {
+            super.insertNewline(selection, indentation);
+        }
     }
 
     private void overlayErrorHighlights() {
@@ -315,11 +270,6 @@ public class JsonCodeEditorPane extends CodeEditorPane {
         return new Pair<>(nameIdx, valueEnd);
     }
 
-    private void loadDefaultSchema() { // TODO: Get rid of this hardcoded schema
-        var raw = new JSONObject(new JSONTokener(DEFAULT_SCHEMA));
-        this.schema = SchemaLoader.load(raw);
-    }
-
     /**
      * Loads a replacement JSON schema and immediately validates the current text.
      *
@@ -343,11 +293,9 @@ public class JsonCodeEditorPane extends CodeEditorPane {
             clearErrorHighlights();
             schema.validate(new JSONObject(getText()));
         } catch (ValidationException exception) {
-            Railroad.LOGGER.error("JSON validation error: {}", exception.getMessage());
             highlightValidationErrors(exception);
-        } catch (JSONException exception) {
-            Railroad.LOGGER.error("JSON parse error: {}", exception.getMessage());
-            addStyleClass(0, getLength(), "error");
+        } catch (JSONException _) {
+            // Syntax errors are reported by the JSON diagnostics provider.
         }
     }
 

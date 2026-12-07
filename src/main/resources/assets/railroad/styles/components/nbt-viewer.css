@@ -1,93 +1,85 @@
 .nbt-viewer {
-    -fx-background-color: -color-surface-editor;
+    -fx-background-color: -color-bg-default;
 }
 
-.nbt-toolbar {
-    -fx-alignment: CENTER_LEFT;
-    -fx-spacing: 6px;
-    -fx-padding: 6px 8px;
-    -fx-background-color: -color-surface-panel;
-    -fx-border-color: transparent transparent -color-border-muted transparent;
+.nbt-viewer .nbt-viewer-tree {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-border-width: 0;
+    -fx-padding: 0;
 }
 
-.nbt-search-result,
-.nbt-status,
-.nbt-detail-type {
+.nbt-viewer .nbt-viewer-tree .tree-cell {
+    -fx-indent: 0.75em;
+}
+
+.nbt-viewer .nbt-row .label {
+    -fx-padding: 0;
+    -fx-text-fill: -color-cell-fg;
+}
+
+.nbt-viewer .nbt-row .nbt-name:unnamed {
+    -fx-text-fill: -color-fg-subtle;
+    -fx-font-style: italic;
+}
+
+.nbt-viewer .nbt-row .nbt-byte,
+.nbt-viewer .nbt-row .nbt-short,
+.nbt-viewer .nbt-row .nbt-int,
+.nbt-viewer .nbt-row .nbt-long,
+.nbt-viewer .nbt-row .nbt-float,
+.nbt-viewer .nbt-row .nbt-double {
+    -fx-text-fill: -color-accent-fg;
+}
+
+.nbt-viewer .nbt-row .nbt-string {
+    -fx-text-fill: -color-success-fg;
+}
+
+.nbt-viewer .nbt-row .nbt-byte-array,
+.nbt-viewer .nbt-row .nbt-int-array,
+.nbt-viewer .nbt-row .nbt-long-array,
+.nbt-viewer .nbt-row .nbt-list,
+.nbt-viewer .nbt-row .nbt-compound {
     -fx-text-fill: -color-fg-muted;
 }
 
-.nbt-status {
-    -fx-padding: 4px 8px;
-    -fx-background-color: -color-surface-panel;
-    -fx-border-color: -color-border-muted transparent transparent transparent;
+.nbt-viewer .nbt-row:show-more {
+    -fx-cursor: hand;
 }
 
-.nbt-tree-cell-content {
-    -fx-alignment: CENTER_LEFT;
-    -fx-spacing: 6px;
+.nbt-viewer .nbt-row:show-more .nbt-name {
+    -fx-text-fill: -color-accent-fg;
 }
 
-.nbt-type-badge {
-    -fx-min-width: 2.2em;
-    -fx-alignment: CENTER;
-    -fx-font-family: "JetBrains Mono", "Consolas", "Monospaced";
-    -fx-font-size: 0.85em;
-    -fx-font-weight: bold;
-    -fx-padding: 0 3px;
-    -fx-background-radius: 3px;
-    -fx-text-fill: -color-fg-default;
-    -fx-background-color: -color-bg-subtle;
+.nbt-viewer .tree-cell:hover .nbt-row:show-more .nbt-name {
+    -fx-underline: true;
 }
 
-.nbt-type-byte,
-.nbt-type-short,
-.nbt-type-int,
-.nbt-type-long {
-    -fx-background-color: -color-accent-subtle;
+.nbt-viewer .nbt-row:show-more .nbt-remaining {
+    -fx-text-fill: -color-fg-muted;
 }
 
-.nbt-type-float,
-.nbt-type-double {
-    -fx-background-color: -color-success-subtle;
+.nbt-viewer .nbt-viewer-message {
+    -fx-padding: 1.5em;
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-size: 1.1em;
 }
 
-.nbt-type-string {
-    -fx-background-color: -color-warning-subtle;
-}
-
-.nbt-type-byte-array,
-.nbt-type-int-array,
-.nbt-type-long-array,
-.nbt-type-list,
-.nbt-type-compound,
-.nbt-type-chunk {
+.nbt-viewer .nbt-row .nbt-editor {
+    -fx-pref-width: 24em;
+    -fx-padding: 1px 5px;
     -fx-background-color: -color-bg-inset;
+    -fx-background-radius: 3px;
+    -fx-border-color: -color-accent-emphasis;
+    -fx-border-radius: 3px;
+    -fx-text-fill: -color-fg-default;
 }
 
-.nbt-key {
-    -fx-font-weight: bold;
+.nbt-viewer .nbt-row .nbt-editor:invalid {
+    -fx-border-color: -color-danger-emphasis;
 }
 
-.nbt-value {
-    -fx-text-fill: -color-fg-muted;
-    -fx-font-family: "JetBrains Mono", "Consolas", "Monospaced";
-}
-
-.nbt-error {
-    -fx-text-fill: -color-danger-fg;
-}
-
-.nbt-details {
-    -fx-spacing: 6px;
-    -fx-padding: 8px;
-}
-
-.nbt-path-field,
-.nbt-snbt-area {
-    -fx-font-family: "JetBrains Mono", "Consolas", "Monospaced";
-}
-
-.nbt-load-error {
-    -fx-padding: 24px;
+.nbt-viewer .nbt-row .nbt-edit-error {
     -fx-text-fill: -color-danger-fg;
 }

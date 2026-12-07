@@ -141,7 +141,7 @@ public class JarApplicationRunConfigurationType extends RunConfigurationType<Jar
         data.setName("New Jar Application");
         data.setWorkingDirectory(project.getPath());
         data.setJarPath(project.getPath().resolve("app.jar"));
-        data.setJre(/* project.getJDKManager().getDefaultJDK() */ JDKManager.getDefaultJDK()); // TODO
+        data.setJre(ProjectJdks.defaultFor(project));
         return data;
     }
 

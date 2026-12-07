@@ -3,7 +3,9 @@ package dev.railroadide.railroad.utility;
 import io.github.palexdev.mfxcore.utils.ExceptionUtils;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -61,7 +63,8 @@ public final class StringUtils {
     }
 
     /**
-     * Converts a map of environment variables to a string representation.
+     * Converts a map of environment variables to a string representation. A {@code ;} or {@code \} inside a name or
+     * value is written with a backslash before it, so values such as a Windows {@code PATH} survive the round trip.
      *
      * @param envVars The map of environment variables.
      * @return A string representation of the environment variables.
@@ -72,7 +75,8 @@ public final class StringUtils {
 
         var stringBuilder = new StringBuilder();
         for (Map.Entry<String, String> entry : envVars.entrySet()) {
-            stringBuilder.append(entry.getKey()).append("=").append(entry.getValue()).append(";");
+            stringBuilder.append(escapeEnvironmentText(entry.getKey())).append("=")
+                .append(escapeEnvironmentText(entry.getValue())).append(";");
         }
 
         return stringBuilder.toString();
@@ -92,12 +96,10 @@ public final class StringUtils {
         if (text.isBlank())
             return true;
 
-        String[] pairs = text.split(";");
-        for (String pair : pairs) {
+        for (String pair : splitEnvironmentPairs(text)) {
             if (pair.isBlank())
                 continue;
 
-            // TODO: Handle cases where the value might contain '='
             String[] keyValue = pair.split("=", 2);
             if (keyValue.length != 2 || keyValue[0].isBlank())
                 return false;
@@ -121,30 +123,70 @@ public final class StringUtils {
     }
 
     /**
-     * Converts a string representation of environment variables into a map.
-     * The expected format is "KEY1=VALUE1;KEY2=VALUE2;...".
+     * Converts a string representation of environment variables into a map, keeping their order.
+     * The expected format is "KEY1=VALUE1;KEY2=VALUE2;...", where {@code \;} is a semicolon inside a name or value and
+     * {@code \\} a backslash; any other backslash is kept as typed.
      *
      * @param environmentVariables The string representation of environment variables.
      * @return A map of environment variables.
      */
     public static Map<String, String> stringToEnvironmentVariables(String environmentVariables) {
-        Map<String, String> envVars = new HashMap<>();
+        Map<String, String> envVars = new LinkedHashMap<>();
         if (environmentVariables == null || environmentVariables.isBlank())
             return envVars;
 
-        String[] pairs = environmentVariables.split(";");
-        for (String pair : pairs) {
+        for (String pair : splitEnvironmentPairs(environmentVariables)) {
             if (pair.isBlank())
                 continue;
 
-            // TODO: Handle cases where the value might contain '='
             String[] keyValue = pair.split("=", 2);
             if (keyValue.length == 2) {
-                envVars.put(keyValue[0], keyValue[1]);
+                envVars.put(unescapeEnvironmentText(keyValue[0]), unescapeEnvironmentText(keyValue[1]));
             }
         }
 
         return envVars;
+    }
+
+    private static String escapeEnvironmentText(String text) {
+        return text == null ? "" : text.replace("\\", "\\\\").replace(";", "\\;");
+    }
+
+    private static boolean isEscape(String text, int index) {
+        if (text.charAt(index) != '\\' || index + 1 >= text.length())
+            return false;
+
+        char next = text.charAt(index + 1);
+        return next == ';' || next == '\\';
+    }
+
+    private static String unescapeEnvironmentText(String text) {
+        var builder = new StringBuilder(text.length());
+        for (int index = 0; index < text.length(); index++) {
+            if (isEscape(text, index)) {
+                index++;
+            }
+
+            builder.append(text.charAt(index));
+        }
+
+        return builder.toString();
+    }
+
+    private static List<String> splitEnvironmentPairs(String text) {
+        List<String> pairs = new ArrayList<>();
+        int start = 0;
+        for (int index = 0; index < text.length(); index++) {
+            if (isEscape(text, index)) {
+                index++;
+            } else if (text.charAt(index) == ';') {
+                pairs.add(text.substring(start, index));
+                start = index + 1;
+            }
+        }
+
+        pairs.add(text.substring(start));
+        return pairs;
     }
 
     /**

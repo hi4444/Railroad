@@ -10,6 +10,7 @@ import javafx.beans.binding.BooleanBinding;
 import javafx.beans.property.Property;
 import javafx.beans.value.ChangeListener;
 import javafx.beans.value.ObservableValue;
+import javafx.collections.ListChangeListener;
 import javafx.collections.ObservableList;
 import javafx.event.EventHandler;
 import javafx.scene.Node;
@@ -92,15 +93,18 @@ public class ComboBoxComponent<T> extends FormComponent<FormComboBox<T>, ComboBo
             if (currentData.items != null || defaultValue != null) {
                 Collection<T> suppliedItems = currentData.items != null ? currentData.items.get() : List.of();
                 T defValue = defaultValue != null ? defaultValue.get() : null;
+                ComboBox<T> comboBox = formComboBox.getPrimaryComponent();
                 if (suppliedItems instanceof ObservableList<?> observableList) {
                     // noinspection unchecked
-                    formComboBox.getPrimaryComponent().setItems((ObservableList<T>) observableList);
+                    comboBox.setItems((ObservableList<T>) observableList);
+                    comboBox.getItems().addListener(
+                        (ListChangeListener<T>) _ -> selectDefaultIfMissing(comboBox, defaultValue));
                 } else {
-                    formComboBox.getPrimaryComponent().getItems().setAll(suppliedItems);
+                    comboBox.getItems().setAll(suppliedItems);
                 }
 
-                if (defValue != null && formComboBox.getPrimaryComponent().getItems().contains(defValue)) {
-                    formComboBox.getPrimaryComponent().setValue(defValue);
+                if (defValue != null && comboBox.getItems().contains(defValue)) {
+                    comboBox.setValue(defValue);
                 }
             }
 
@@ -138,6 +142,27 @@ public class ComboBoxComponent<T> extends FormComponent<FormComboBox<T>, ComboBo
 
         this.defaultValue = defaultValue;
         this.items = data.items;
+    }
+
+    /**
+     * Selects the default value when the combo box has no value from its current items, which happens when the items
+     * arrive or are replaced after the combo box was built. A value the user picked is kept while it is still offered.
+     *
+     * @param comboBox the combo box whose items changed
+     * @param defaultValue supplies the value to select, or is null when there is none
+     * @param <T> the type of item displayed by the combo box
+     */
+    public static <T> void selectDefaultIfMissing(ComboBox<T> comboBox, @Nullable Supplier<T> defaultValue) {
+        T current = comboBox.getValue();
+        if (current != null && comboBox.getItems().contains(current))
+            return;
+
+        T fallback = defaultValue == null ? null : defaultValue.get();
+        if (fallback != null && comboBox.getItems().contains(fallback)) {
+            comboBox.setValue(fallback);
+        } else if (current != null) {
+            comboBox.setValue(null);
+        }
     }
 
     @Override

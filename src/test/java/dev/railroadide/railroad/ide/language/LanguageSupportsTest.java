@@ -1,12 +1,16 @@
 package dev.railroadide.railroad.ide.language;
 
+import dev.railroadide.railroad.ide.language.impl.HighlightedTextLanguageSupport;
 import dev.railroadide.railroad.ide.language.impl.JavaLanguageSupport;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.nio.file.Path;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class LanguageSupportsTest {
 
@@ -22,7 +26,7 @@ public class LanguageSupportsTest {
 
             assertEquals(first, second);
             assertTrue(LanguageSupportRegistry.contains(JavaLanguageSupport.LANGUAGE_ID));
-            assertEquals(7, second.size());
+            assertEquals(10 + HighlightedTextLanguageSupport.BUILT_INS.size(), second.size());
         } finally {
             LanguageSupports.reset();
             LanguageSupports.initialize();
@@ -37,6 +41,27 @@ public class LanguageSupportsTest {
             .orElseThrow().languageId());
         assertNotEquals("music_sequence", LanguageSupportRegistry.find(Path.of("sounds.json"))
             .orElseThrow().languageId());
+    }
+
+    @Test
+    public void modFilesOpenWithTheirOwnHighlighting() {
+        LanguageSupports.initialize();
+
+        assertEquals("toml", languageOf(Path.of("META-INF", "neoforge.mods.toml")));
+        assertEquals("gradle", languageOf(Path.of("build.gradle")));
+        assertEquals("groovy", languageOf(Path.of("Script.groovy")));
+        assertEquals("kotlin", languageOf(Path.of("settings.gradle.kts")));
+        assertEquals("properties", languageOf(Path.of("gradle.properties")));
+        assertEquals("properties", languageOf(Path.of("lang", "en_us.lang")));
+        assertEquals("accesstransformer", languageOf(Path.of("META-INF", "accesstransformer.cfg")));
+        assertEquals("ini", languageOf(Path.of("config", "example.cfg")));
+        assertEquals("shellscript", languageOf(Path.of("gradlew")));
+        assertEquals("mcmeta", languageOf(Path.of("pack.mcmeta")));
+        assertEquals("ignore", languageOf(Path.of(".gitignore")));
+    }
+
+    private static String languageOf(Path path) {
+        return LanguageSupportRegistry.find(path).orElseThrow().languageId();
     }
 
     @Test

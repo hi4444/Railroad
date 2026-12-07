@@ -3,8 +3,15 @@ package dev.railroadide.railroad.ide.projectexplorer;
 import dev.railroadide.railroad.Railroad;
 import dev.railroadide.railroad.Services;
 import dev.railroadide.railroad.ide.sst.document.api.*;
+import dev.railroadide.railroad.ide.sst.document.api.DocumentUri;
 import dev.railroadide.railroad.ide.sst.request.api.*;
 import dev.railroadide.railroad.ide.ProjectWorkspaceConfiguration;
+import dev.railroadide.railroad.ide.edit.WorkspaceEditService;
+import dev.railroadide.railroad.ide.language.LanguageSupportRegistry;
+import dev.railroadide.railroad.ide.sst.provider.api.SstCapabilities;
+import dev.railroadide.railroad.ide.ui.refactor.RenameDialog;
+import dev.railroadide.railroad.ide.ui.refactor.WorkspaceEditPreviewView;
+import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.ide.sst.provider.api.ProviderExecutor;
 import java.time.Duration;
 import java.util.Map;
@@ -22,9 +29,12 @@ import dev.railroadide.railroad.ide.projectexplorer.dialog.CopyModalDialog;
 import dev.railroadide.railroad.ide.projectexplorer.dialog.CreateFileDialog;
 import dev.railroadide.railroad.ide.projectexplorer.dialog.DeleteDialog;
 import dev.railroadide.railroad.ide.projectexplorer.task.FileCopyTask;
+import dev.railroadide.railroad.ide.projectexplorer.task.FileMoveTask;
 import dev.railroadide.railroad.ide.projectexplorer.task.SearchTask;
 import dev.railroadide.railroad.ide.projectexplorer.task.WatchTask;
+import dev.railroadide.railroad.plugin.defaults.FileSystemDocument;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
+import dev.railroadide.railroad.plugin.spi.events.DocumentRenamedEvent;
 import dev.railroadide.railroad.project.facet.FacetManager;
 import dev.railroadide.railroad.settings.Settings;
 import dev.railroadide.railroad.settings.keybinds.KeybindContexts;
@@ -44,12 +54,14 @@ import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
+import javafx.concurrent.Task;
 import javafx.geometry.Pos;
 import javafx.geometry.Side;
 import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
+import javafx.scene.input.DragEvent;
 import javafx.scene.input.Dragboard;
 import javafx.scene.input.TransferMode;
 import javafx.scene.layout.HBox;
@@ -73,6 +85,10 @@ import java.util.concurrent.Future;
 import java.util.function.BiConsumer;
 import javafx.beans.binding.Bindings;
 import dev.railroadide.railroad.ide.language.index.ProjectLanguageIndexService;
+import java.util.stream.Collectors;
+import dev.railroadide.railroad.ide.sst.edit.api.WorkspaceEditResult;
+import dev.railroadide.railroad.ide.sst.provider.api.LanguageSession;
+import dev.railroadide.railroad.ide.sst.provider.api.RenameProvider;
 
 /**
  * Project filesystem browser with search, file operations, watching, and editor navigation.
@@ -88,6 +104,8 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
     private final TextField searchField;
     private final ShutdownHooks.Registration shutdownRegistration;
     private boolean closed;
+    private RenameDialog renameDialog;
+    private long renameRequest;
     private volatile ProjectStructure structure = ProjectStructure.EMPTY;
     private GradleModelService gradleModels;
     private final GradleModelListener gradleModelListener = new GradleModelListener() {
@@ -148,7 +166,7 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
             this.treeView.setEditable(true);
             this.treeView.getStyleClass().add("rr-tree-view");
             this.treeView.setCellFactory(_ -> {
-                var cell = new PathTreeCell(messageProperty, () -> structure);
+                var cell = new PathTreeCell(messageProperty, () -> structure, this::reviewJavaRename);
                 handleDragDrop(cell);
                 return cell;
             });
@@ -174,7 +192,12 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
             var watchTask = new WatchTask(rootPath, this);
             this.executorService.submit(watchTask);
 
-            getChildren().addAll(header, this.treeView);
+            var message = new Label();
+            message.textProperty().bind(messageProperty);
+            message.setWrapText(true);
+            message.visibleProperty().bind(messageProperty.isNotEmpty());
+            message.managedProperty().bind(message.visibleProperty());
+            getChildren().addAll(header, this.treeView, message);
 
             KeybindHandler.registerCapture(KeybindContexts.of("railroad:project_explorer"), this.treeView);
 
@@ -234,6 +257,10 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
             return;
 
         closed = true;
+        if (renameDialog != null) {
+            renameDialog.close();
+        }
+
         Settings.COMPACT_MIDDLE_PACKAGES.removeListener(compactPackagesListener);
         if (gradleModels != null) {
             gradleModels.removeListener(gradleModelListener);
@@ -302,6 +329,104 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
      */
     public void renameSelectedItem() {
         selectedTreeItem().ifPresent(selectedItem -> commandTarget().rename());
+    }
+
+    private void reviewJavaRename(Path path, String newFileName) {
+        if (closed || renameDialog != null || Services.IDE_STATE.getCurrentProject() != project)
+            return;
+
+        DocumentStore store = Services.IDE_STATE.getDocumentStore().orElseThrow();
+        long request = ++renameRequest;
+        CompletableFuture<Void> scan = Services.IDE_STATE.initialDocumentScan();
+        if (!scan.isDone()) {
+            messageProperty.set(L18n.localize("railroad.activity.scanning_files"));
+        }
+
+        scan.whenCompleteAsync((_, failure) -> {
+            if (closed || request != renameRequest || Services.IDE_STATE.getDocumentStore().orElse(null) != store)
+                return;
+
+            if (failure != null) {
+                messageProperty.set(L18n.localize("railroad.project_explorer.rename_unavailable", path.getFileName()));
+                return;
+            }
+
+            messageProperty.set("");
+            showJavaRename(store, path, newFileName);
+        }, Platform::runLater);
+    }
+
+    private void showJavaRename(DocumentStore store, Path path, String newFileName) {
+        DocumentUri uri = DocumentUri.fromPath(path);
+        DocumentSnapshot source = Services.IDE_STATE.findDocumentIdentity(uri)
+            .flatMap(identity -> store.current(identity.id())).orElse(null);
+        if (!(source instanceof TextDocumentSnapshot text) || !source.uri().equals(uri)) {
+            messageProperty.set(L18n.localize("railroad.project_explorer.rename_unavailable", path.getFileName()));
+            return;
+        }
+
+        LanguageSession session = LanguageSupportRegistry.get(text.languageId())
+            .map(support -> LanguageSupportRegistry.runtime().session(project, support.id(), "")).orElse(null);
+        RenameProvider provider = session == null ? null : session.capability(SstCapabilities.RENAME).orElse(null);
+        if (provider == null) {
+            messageProperty.set(L18n.localize("railroad.project_explorer.rename_unavailable", path.getFileName()));
+            return;
+        }
+
+        var request = new RenameDialog.Request(path.getFileName().toString(),
+            L18n.localize("railroad.rename.kind.file"),
+            provider::renameFile, session.cancellationToken(), store, text, this::workspaceEdits);
+        renameDialog = new RenameDialog(request, newFileName, resume -> {
+            boolean applied = renameDialog.state() == RenameDialog.State.APPLIED;
+            renameDialog = null;
+            if (closed)
+                return;
+
+            if (applied) {
+                refreshProjectExplorer();
+                revealPath(path.resolveSibling(newFileName));
+            }
+
+            treeView.requestFocus();
+            if (resume) {
+                TreeItem<PathItem> item = PathTreeItem.find(treeView.getRoot(), path);
+                if (item != null) {
+                    new ExplorerTarget(treeView, item, getScene().getWindow()).rename(newFileName);
+                }
+            }
+        });
+
+        renameDialog.setPreviewHighlighting(WorkspaceEditPreviewView.highlighting(project));
+        renameDialog.show(getScene().getWindow());
+    }
+
+    private Optional<WorkspaceEditService> workspaceEdits() {
+        return !closed && Services.IDE_STATE.getCurrentProject() == project
+            ? Services.IDE_STATE.getWorkspaceEdits()
+            : Optional.empty();
+    }
+
+    /**
+     * Returns whether the project's workspace history contains an edit to undo or redo from the explorer.
+     *
+     * @param redo true to redo the next edit, false to undo the last edit
+     * @return true if the requested history step is available for the current project
+     */
+    public boolean canStepWorkspaceHistory(boolean redo) {
+        return workspaceEdits().map(service -> redo ? service.canRedo() : service.canUndo()).orElse(false);
+    }
+
+    /**
+     * Applies one project undo or redo and displays any conflict in the explorer.
+     *
+     * @param redo true to redo the next edit, false to undo the last edit
+     */
+    public void stepWorkspaceHistory(boolean redo) {
+        workspaceEdits().ifPresent(service -> {
+            WorkspaceEditResult result = redo ? service.redo() : service.undo();
+            messageProperty.set(result.problems().stream().map(problem -> problem.message())
+                .collect(Collectors.joining("\n")));
+        });
     }
 
     /**
@@ -675,31 +800,16 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
         });
 
         cell.setOnDragOver(event -> {
-            TreeItem<PathItem> item = cell.getTreeItem();
-            if ((item != null && !item.isLeaf()) && event.getGestureSource() != cell
-                && event.getDragboard().hasFiles()) {
-                Path targetPath = cell.getTreeItem().getValue().getPath();
-                PathTreeCell sourceCell = (PathTreeCell) event.getGestureSource();
-                Path sourceParentPath = sourceCell.getTreeItem().getValue().getPath().getParent();
-                if (sourceParentPath.compareTo(targetPath) != 0) {
-                    event.acceptTransferModes(TransferMode.COPY);
-                }
+            if (acceptsDrop(cell, event)) {
+                event.acceptTransferModes(TransferMode.COPY);
             }
 
             event.consume();
         });
 
         cell.setOnDragEntered(event -> {
-            TreeItem<PathItem> item = cell.getTreeItem();
-            if ((item != null && !item.isLeaf()) && event.getGestureSource() != cell
-                && event.getDragboard().hasFiles()) {
-                Path targetPath = cell.getTreeItem().getValue().getPath();
-                PathTreeCell sourceCell = (PathTreeCell) event.getGestureSource(); // TODO: This breaks if from external
-                                                                                   // source
-                Path sourceParentPath = sourceCell.getTreeItem().getValue().getPath().getParent();
-                if (sourceParentPath.compareTo(targetPath) != 0) {
-                    cell.getStyleClass().add("project-explorer-drag-target");
-                }
+            if (acceptsDrop(cell, event) && !cell.getStyleClass().contains("project-explorer-drag-target")) {
+                cell.getStyleClass().add("project-explorer-drag-target");
             }
 
             event.consume();
@@ -713,29 +823,23 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
         cell.setOnDragDropped(event -> {
             Dragboard dragboard = event.getDragboard();
             boolean success = false;
-            if (dragboard.hasFiles()) {
-                Path sourcePath = dragboard.getFiles().getFirst().toPath();
-                Path targetPath = Path.of(
-                    cell.getTreeItem().getValue().getPath().toAbsolutePath().toString(),
-                    sourcePath.getFileName().toString());
-
+            if (dragboard.hasFiles() && acceptsDrop(cell, event)) {
+                Path sourcePath = dragboard.getFiles().getFirst().toPath().toAbsolutePath().normalize();
+                Path targetPath = cell.getTreeItem().getValue().getPath().toAbsolutePath().normalize()
+                    .resolve(sourcePath.getFileName().toString());
+                boolean move = event.getGestureSource() instanceof PathTreeCell;
                 if (Files.exists(targetPath, LinkOption.NOFOLLOW_LINKS)) {
                     Platform.runLater(() -> {
                         var replaceProperty = new SimpleBooleanProperty();
                         CopyModalDialog.open(replaceProperty);
                         replaceProperty.addListener((_, _, newValue) -> {
                             if (newValue) {
-                                this.executorService.submit(new FileCopyTask(sourcePath, targetPath));
+                                transferDroppedFile(sourcePath, targetPath, move);
                             }
                         });
                     });
                 } else {
-                    var task = new FileCopyTask(sourcePath, targetPath);
-                    this.executorService.submit(task);
-
-                    task.setOnSucceeded(_ -> Platform.runLater(() -> {
-                        refreshProjectExplorer();
-                    }));
+                    transferDroppedFile(sourcePath, targetPath, move);
                 }
 
                 success = true;
@@ -744,6 +848,68 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
             event.setDropCompleted(success);
             event.consume();
         });
+    }
+
+    /**
+     * Decides whether a dragged file may be dropped on a folder: files dragged within the explorer must land in a
+     * different folder, and files dragged in from outside Railroad may land in any folder.
+     *
+     * @param cell the folder cell under the pointer
+     * @param event the drag event
+     * @return whether the drop is allowed
+     */
+    private static boolean acceptsDrop(PathTreeCell cell, DragEvent event) {
+        TreeItem<PathItem> item = cell.getTreeItem();
+        if (item == null || item.isLeaf() || event.getGestureSource() == cell || !event.getDragboard().hasFiles())
+            return false;
+
+        if (!(event.getGestureSource() instanceof PathTreeCell sourceCell) || sourceCell.getTreeItem() == null)
+            return true;
+
+        Path sourceParent = sourceCell.getTreeItem().getValue().getPath().toAbsolutePath().normalize().getParent();
+        return !item.getValue().getPath().toAbsolutePath().normalize().equals(sourceParent);
+    }
+
+    /**
+     * Moves a file dragged within the explorer, keeping open editors on it, or copies a file dragged in from outside.
+     *
+     * @param sourcePath the dragged file
+     * @param targetPath the destination inside the drop folder
+     * @param move whether to move rather than copy
+     */
+    private void transferDroppedFile(Path sourcePath, Path targetPath, boolean move) {
+        Task<Void> task = move ? new FileMoveTask(sourcePath, targetPath) : new FileCopyTask(sourcePath, targetPath);
+        if (move) {
+            disableFileChangeListener();
+        }
+
+        task.setOnSucceeded(_ -> {
+            if (move) {
+                if (Files.isDirectory(targetPath)) {
+                    Services.EDITOR_TAB_MANAGER.relocateDocumentsUnder(sourcePath, targetPath);
+                } else {
+                    Railroad.EVENT_BUS.publish(new DocumentRenamedEvent(new FileSystemDocument(targetPath),
+                        sourcePath.getFileName().toString(), targetPath.getFileName().toString(),
+                        DocumentUri.fromPath(sourcePath)));
+                }
+
+                enableFileChangeListener();
+            }
+
+            refreshProjectExplorer();
+        });
+
+        task.setOnFailed(_ -> {
+            if (move) {
+                enableFileChangeListener();
+            }
+
+            Railroad.LOGGER.error("Failed to {} {} to {}", move ? "move" : "copy", sourcePath, targetPath,
+                task.getException());
+            refreshProjectExplorer();
+        });
+
+        executorService.submit(task);
     }
 
     private void handleSearchEvents(Path rootPath) {

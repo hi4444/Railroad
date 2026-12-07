@@ -1,5 +1,10 @@
 package dev.railroadide.railroad.ide.projectexplorer;
 
+import dev.railroadide.railroad.Services;
+import dev.railroadide.railroad.ide.language.jvm.JvmSourceSets;
+import dev.railroadide.railroad.ide.sst.document.api.DocumentStore;
+import dev.railroadide.railroad.ide.sst.document.api.WorkspaceSnapshot;
+
 import javax.lang.model.SourceVersion;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -41,7 +46,6 @@ public final class FileCreation {
                 FileTemplate.JAVA_RECORD, FileTemplate.JAVA_ANNOTATION, FileTemplate.JAVA_EXCEPTION);
             case JSON -> List.of(FileTemplate.JSON);
             case TXT -> List.of(FileTemplate.TEXT);
-            case MUSIC_SEQUENCE -> List.of(FileTemplate.MUSIC_SEQUENCE);
             case MINECRAFT_RESOURCE -> List.of(FileTemplate.ITEM_MODEL, FileTemplate.BLOCK_MODEL,
                 FileTemplate.BLOCKSTATE, FileTemplate.SHAPED_RECIPE, FileTemplate.SHAPELESS_RECIPE,
                 FileTemplate.BLOCK_LOOT_TABLE, FileTemplate.TAG, FileTemplate.LANGUAGE, FileTemplate.PACK_MCMETA);
@@ -154,27 +158,40 @@ public final class FileCreation {
     }
 
     /**
-     * Works out the Java package of a folder from the nearest {@code src/<set>/java} source root above it.
+     * Works out the Java package of a folder from the source root above it: a source root configured by the build when
+     * the project has been imported, otherwise the nearest {@code src/<set>/java} folder.
      *
      * @param directory the folder
      * @return the dotted package name, or an empty string outside a source root or for the default package
      */
     public static String javaPackage(Path directory) {
+        Optional<Path> configured = Services.IDE_STATE.getDocumentStore().map(DocumentStore::capture)
+            .map(WorkspaceSnapshot::configuration)
+            .flatMap(configuration -> JvmSourceSets.relativeSourcePath(configuration, directory));
+        if (configured.isPresent()) {
+            List<String> packageSegments = new ArrayList<>();
+            configured.get().forEach(segment -> packageSegments.add(segment.toString()));
+            return packageName(packageSegments);
+        }
+
         List<String> segments = new ArrayList<>();
         directory.normalize().forEach(segment -> segments.add(segment.toString()));
         for (int index = segments.size() - 1; index >= 2; index--) {
-            if (SOURCE_LANGUAGES.contains(segments.get(index)) && segments.get(index - 2).equals("src")) {
-                List<String> packageSegments = segments.subList(index + 1, segments.size());
-                for (String segment : packageSegments) {
-                    if (!SourceVersion.isIdentifier(segment) || SourceVersion.isKeyword(segment))
-                        return "";
-                }
-
-                return String.join(".", packageSegments);
-            }
+            if (SOURCE_LANGUAGES.contains(segments.get(index)) && segments.get(index - 2).equals("src"))
+                return packageName(segments.subList(index + 1, segments.size()));
         }
 
         return "";
+    }
+
+    private static String packageName(List<String> segments) {
+        List<String> parts = segments.stream().filter(segment -> !segment.isEmpty()).toList();
+        for (String part : parts) {
+            if (!SourceVersion.isIdentifier(part) || SourceVersion.isKeyword(part))
+                return "";
+        }
+
+        return String.join(".", parts);
     }
 
     /**

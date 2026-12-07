@@ -44,7 +44,7 @@ import java.util.function.UnaryOperator;
  * clicking
  * a key previews the pitch.
  */
-public class PianoRollGrid extends Region {
+public final class PianoRollGrid extends Region {
     /**
      * The lowest pitch shown, A0.
      */

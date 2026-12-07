@@ -5,34 +5,35 @@ import java.util.List;
 
 /**
  * A recorded instrument that ships with Railroad. Each one has recordings every few semitones, and a note plays the
- * nearest recording pitched by the remaining distance so it keeps its natural tone across the keyboard. The samples
- * come from the tonejs-instruments collection under CC-BY 3.0; see {@code sounds/instruments/CREDITS.txt}.
+ * nearest recording pitched by the remaining distance so it keeps its natural tone across the keyboard. Every
+ * recording is in the public domain (CC0), so no credit is needed; see {@code sounds/instruments/SOURCES.txt}.
  */
 public enum SampledInstrument {
     /**
      * An acoustic grand piano.
      */
     PIANO("Piano", "piano", 0.3,
-        "A1 C2 Ds2 Fs2 A2 C3 Ds3 Fs3 A3 C4 Ds4 Fs4 A4 C5 Ds5 Fs5 A5 C6 Ds6 Fs6 A6 C7 Ds7 Fs7 A7 C8 Ds1 Fs1 C1"),
+        "C1 E1 Gs1 C2 E2 Gs2 C3 E3 Gs3 C4 E4 Gs4 C5 E5 Gs5 C6 E6 Gs6 C7 E7 Gs7"),
     /**
-     * A steel-string acoustic guitar.
+     * An acoustic archtop guitar.
      */
-    ACOUSTIC_GUITAR("Acoustic Guitar", "guitar_acoustic", 0.15, "A2 C3 Ds3 Fs3 A3 C4 Ds4 Fs4 A4 C5 Fs2 Ds2"),
+    ACOUSTIC_GUITAR("Acoustic Guitar", "guitar_acoustic", 0.15,
+        "Cs2 E2 Fs2 A2 C3 Ds3 Fs3 A3 C4 Ds4 Fs4 A4 C5 Ds5 Fs5 A5 C6"),
     /**
      * A clean electric guitar.
      */
     ELECTRIC_GUITAR("Electric Guitar", "guitar_electric", 0.15,
-        "Cs2 E2 Fs2 A2 C3 Ds3 Fs3 A3 C4 Ds4 Fs4 A4 C5 Ds5 Fs5 A5 C6"),
+        "Cs2 E2 Fs2 A2 C3 Ds3 Fs3 A3 C4 Ds4 Fs4 A4 C5 Ds5 Fs5 A5 C6 D6"),
     /**
      * A nylon-string classical guitar.
      */
     NYLON_GUITAR("Nylon Guitar", "guitar_nylon", 0.15,
-        "B1 D2 E2 Fs2 Gs2 A2 B2 Cs3 D3 E3 Fs3 G3 A3 B3 Cs4 Ds4 E4 Fs4 Gs4 A4 B4 Cs5 D5 E5 Fs5 G5 Gs5 A5 As5"),
+        "E2 A2 D3 E3 B3 E4 A4"),
     /**
      * A fingered electric bass.
      */
     ELECTRIC_BASS("Electric Bass", "bass_electric", 0.1,
-        "Cs1 E1 G1 As1 Cs2 E2 G2 As2 Cs3 E3 G3 As3 Cs4 E4 G4 As4 Cs5");
+        "Cs1 E1 Fs1 A1 C2 Ds2 Fs2 A2 C3 Ds3 Fs3 A3 C4 Ds4");
 
     private static final String NOTE_NAMES = "C Cs D Ds E F Fs G Gs A As B";
 

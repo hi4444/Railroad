@@ -36,12 +36,12 @@ public class FileCreationTest {
         Path directory = Files.createDirectories(project.resolve("src/main/java/com/example"));
         Path created = FileCreation.create(directory, "item.ModItem", FileTemplate.JAVA_CLASS);
         assertEquals(directory.resolve("item/ModItem.java"), created);
-        assertEquals("package com.example.item;\n\npublic class ModItem {\n}\n", Files.readString(created));
+        assertEquals("package com.example.item;\n\npublic class ModItem {\n\n}\n", Files.readString(created));
         Path record = FileCreation.create(directory, "Point.java", FileTemplate.JAVA_RECORD);
         assertEquals(directory.resolve("Point.java"), record);
         assertTrue(Files.readString(record).startsWith("package com.example;"));
         Path outside = FileCreation.create(project, "Loose", FileTemplate.JAVA_INTERFACE);
-        assertEquals("public interface Loose {\n}\n", Files.readString(outside));
+        assertEquals("public interface Loose {\n\n}\n", Files.readString(outside));
     }
 
     /**
@@ -63,8 +63,6 @@ public class FileCreationTest {
     public void extensionsAreAddedOnce(@TempDir Path project) {
         assertEquals(project.resolve("notes.md"), FileCreation.target(project, "notes", FileTemplate.MARKDOWN));
         assertEquals(project.resolve("notes.md"), FileCreation.target(project, "notes.md", FileTemplate.MARKDOWN));
-        assertEquals(project.resolve("theme.music.json"),
-            FileCreation.target(project, "theme", FileTemplate.MUSIC_SEQUENCE));
         assertEquals(project.resolve(".gitignore"),
             FileCreation.target(project, ".gitignore", FileTemplate.EMPTY_FILE));
     }

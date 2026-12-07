@@ -36,10 +36,6 @@ public enum FileTemplate {
      */
     TOML(Kind.FILE, "toml", "toml", "", FontAwesomeSolid.FILE_CODE, ""),
     /**
-     * An empty song for the music sequencer.
-     */
-    MUSIC_SEQUENCE(Kind.FILE, "music_sequence", "music.json", "", FontAwesomeSolid.MUSIC, ""),
-    /**
      * A folder; slashes in the name make nested folders.
      */
     FOLDER(Kind.FOLDER, "folder", "", "", FontAwesomeSolid.FOLDER, ""),
@@ -50,23 +46,24 @@ public enum FileTemplate {
     /**
      * A Java class.
      */
-    JAVA_CLASS(Kind.JAVA, "java_class", "java", "", FontAwesomeSolid.CUBE, "public class ${name} {\n}\n"),
+    JAVA_CLASS(Kind.JAVA, "java_class", "java", "", FontAwesomeSolid.CUBE, "public class ${name} {\n\n}\n"),
     /**
      * A Java interface.
      */
-    JAVA_INTERFACE(Kind.JAVA, "java_interface", "java", "", FontAwesomeSolid.CUBE, "public interface ${name} {\n}\n"),
+    JAVA_INTERFACE(Kind.JAVA, "java_interface", "java", "", FontAwesomeSolid.CUBE, "public interface ${name} {\n\n}\n"),
     /**
      * A Java enum.
      */
-    JAVA_ENUM(Kind.JAVA, "java_enum", "java", "", FontAwesomeSolid.LIST_OL, "public enum ${name} {\n}\n"),
+    JAVA_ENUM(Kind.JAVA, "java_enum", "java", "", FontAwesomeSolid.LIST_OL, "public enum ${name} {\n\n}\n"),
     /**
      * A Java record.
      */
-    JAVA_RECORD(Kind.JAVA, "java_record", "java", "", FontAwesomeSolid.CUBE, "public record ${name}() {\n}\n"),
+    JAVA_RECORD(Kind.JAVA, "java_record", "java", "", FontAwesomeSolid.CUBE, "public record ${name}() {\n\n}\n"),
     /**
      * A Java annotation type.
      */
-    JAVA_ANNOTATION(Kind.JAVA, "java_annotation", "java", "", FontAwesomeSolid.AT, "public @interface ${name} {\n}\n"),
+    JAVA_ANNOTATION(Kind.JAVA, "java_annotation", "java", "", FontAwesomeSolid.AT,
+        "public @interface ${name} {\n\n}\n"),
     /**
      * A Java exception class.
      */

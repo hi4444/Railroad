@@ -2,137 +2,62 @@ package dev.railroadide.railroad.minecraft.nbt;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
 
 /**
- * Location of a tag below a root tag, written in the NBT path syntax used by {@code /data}, such as
- * {@code Inventory[0].tag.display.Name}.
+ * Locates a tag in an {@link NbtDocument} by the child index to follow at each level below the root.
  *
- * @param segments the steps from the root, outermost first
+ * @param indexes child indexes from the root down, empty for the root itself
  */
-public record NbtPath(List<Segment> segments) {
+public record NbtPath(List<Integer> indexes) {
     /**
-     * The path of the root tag itself.
+     * Path of the document's root tag.
      */
     public static final NbtPath ROOT = new NbtPath(List.of());
 
     /**
-     * Copies the segments.
+     * Copies the indexes.
      *
-     * @param segments the steps from the root
+     * @param indexes child indexes from the root down, empty for the root itself
      */
     public NbtPath {
-        segments = List.copyOf(segments);
+        indexes = List.copyOf(indexes);
     }
 
     /**
-     * Extends this path into a compound entry.
+     * Returns the path of a child of this tag.
      *
-     * @param key the entry name
-     * @return the longer path
-     */
-    public NbtPath child(String key) {
-        return append(new Segment.Key(key));
-    }
-
-    /**
-     * Extends this path into a list or array element.
-     *
-     * @param index the element index
-     * @return the longer path
+     * @param index position of the child
+     * @return child path
      */
     public NbtPath child(int index) {
-        return append(new Segment.Index(index));
+        List<Integer> child = new ArrayList<>(indexes);
+        child.add(index);
+        return new NbtPath(child);
     }
 
     /**
-     * Follows this path from a root tag.
+     * Returns the path of the tag containing this one.
      *
-     * @param root the tag the path starts at
-     * @return the tag at the path, or empty when the path does not exist; array elements resolve to scalar tags
+     * @return parent path
+     * @throws IllegalStateException if this is the root
      */
-    public Optional<NbtTag> resolve(NbtTag root) {
-        NbtTag current = root;
-        for (Segment segment : segments) {
-            NbtTag parent = current;
-            current = switch (segment) {
-                case Segment.Key key -> parent instanceof NbtTag.CompoundTag compound ? compound.get(key.name()) : null;
-                case Segment.Index index -> element(parent, index.index());
-            };
+    public NbtPath parent() {
+        if (indexes.isEmpty())
+            throw new IllegalStateException("The root has no parent");
 
-            if (current == null)
-                return Optional.empty();
-        }
-
-        return Optional.of(current);
-    }
-
-    @Override
-    public String toString() {
-        var builder = new StringBuilder();
-        for (Segment segment : segments) {
-            switch (segment) {
-                case Segment.Key key -> {
-                    if (!builder.isEmpty()) {
-                        builder.append('.');
-                    }
-
-                    builder.append(SnbtWriter.isPlainKey(key.name()) ? key.name() : SnbtWriter.quote(key.name()));
-                }
-
-                case Segment.Index index -> builder.append('[').append(index.index()).append(']');
-            }
-        }
-
-        return builder.toString();
-    }
-
-    private NbtPath append(Segment segment) {
-        List<Segment> extended = new ArrayList<>(segments);
-        extended.add(segment);
-        return new NbtPath(extended);
-    }
-
-    private static NbtTag element(NbtTag container, int index) {
-        if (index < 0 || index >= container.size())
-            return null;
-
-        return switch (container) {
-            case NbtTag.ListTag list -> list.elements().get(index);
-            case NbtTag.ByteArrayTag array -> new NbtTag.ByteTag(array.values()[index]);
-            case NbtTag.IntArrayTag array -> new NbtTag.IntTag(array.values()[index]);
-            case NbtTag.LongArrayTag array -> new NbtTag.LongTag(array.values()[index]);
-            default -> null;
-        };
+        return new NbtPath(indexes.subList(0, indexes.size() - 1));
     }
 
     /**
-     * One step of a path.
+     * Returns the position of this tag in its parent.
+     *
+     * @return last index
+     * @throws IllegalStateException if this is the root
      */
-    public sealed interface Segment permits Segment.Key, Segment.Index {
-        /**
-         * Step into a compound entry.
-         *
-         * @param name the entry name
-         */
-        record Key(String name) implements Segment {
-            /**
-             * Validates the entry name.
-             *
-             * @param name the entry name
-             */
-            public Key {
-                Objects.requireNonNull(name, "name");
-            }
-        }
+    public int index() {
+        if (indexes.isEmpty())
+            throw new IllegalStateException("The root has no index");
 
-        /**
-         * Step into a list or array element.
-         *
-         * @param index the element index
-         */
-        record Index(int index) implements Segment {
-        }
+        return indexes.getLast();
     }
 }

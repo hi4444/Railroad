@@ -1,0 +1,95 @@
+.file-icon-folder {
+    -fx-icon-color: #c09553 !important;
+}
+
+.file-icon-java {
+    -fx-icon-color: #e76f00 !important;
+}
+
+.file-icon-class {
+    -fx-icon-color: #b07219 !important;
+}
+
+.file-icon-archive {
+    -fx-icon-color: #a1887f !important;
+}
+
+.file-icon-gradle {
+    -fx-icon-color: #4298b8 !important;
+}
+
+.file-icon-kotlin {
+    -fx-icon-color: #a97bff !important;
+}
+
+.file-icon-mixins {
+    -fx-icon-color: #ab47bc !important;
+}
+
+.file-icon-music {
+    -fx-icon-color: #ec407a !important;
+}
+
+.file-icon-json {
+    -fx-icon-color: #d4a72c !important;
+}
+
+.file-icon-config {
+    -fx-icon-color: #78909c !important;
+}
+
+.file-icon-lang {
+    -fx-icon-color: #42a5f5 !important;
+}
+
+.file-icon-nbt {
+    -fx-icon-color: #8d6e63 !important;
+}
+
+.file-icon-mcfunction {
+    -fx-icon-color: #66bb6a !important;
+}
+
+.file-icon-access {
+    -fx-icon-color: #ffa726 !important;
+}
+
+.file-icon-image {
+    -fx-icon-color: #26a69a !important;
+}
+
+.file-icon-audio {
+    -fx-icon-color: #ef5350 !important;
+}
+
+.file-icon-video {
+    -fx-icon-color: #7e57c2 !important;
+}
+
+.file-icon-markdown {
+    -fx-icon-color: #519aba !important;
+}
+
+.file-icon-markup {
+    -fx-icon-color: #e44d26 !important;
+}
+
+.file-icon-css {
+    -fx-icon-color: #2965f1 !important;
+}
+
+.file-icon-script {
+    -fx-icon-color: #4caf50 !important;
+}
+
+.file-icon-git {
+    -fx-icon-color: #f14e32 !important;
+}
+
+.file-icon-license {
+    -fx-icon-color: #cddc39 !important;
+}
+
+.file-icon-pdf {
+    -fx-icon-color: #e53935 !important;
+}

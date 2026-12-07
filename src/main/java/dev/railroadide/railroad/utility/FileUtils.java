@@ -7,8 +7,6 @@ import dev.railroadide.railroad.ide.ui.setup.TerminalFactory;
 import dev.railroadide.railroad.ui.id.UIIds;
 import javafx.scene.Node;
 import javafx.scene.control.Tab;
-import org.kordamp.ikonli.fontawesome6.FontAwesomeRegular;
-import org.kordamp.ikonli.javafx.FontIcon;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -19,7 +17,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.*;
-import java.util.List;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -277,36 +274,13 @@ public final class FileUtils {
     }
 
     /**
-     * Gets an icon representing the file type based on its path.
+     * Gets an icon representing the file type based on its path, coloured by its kind.
      *
      * @param path the path to the file or directory
      * @return a Node representing the icon for the file type
      */
     public static Node getIcon(Path path) {
-        if (Files.isDirectory(path))
-            return new FontIcon(FontAwesomeRegular.FOLDER);
-
-        String extension = getExtension(path.toString());
-        if (extension == null)
-            return new FontIcon(FontAwesomeRegular.FILE);
-
-        extension = extension.toLowerCase(Locale.ROOT);
-
-        return switch (extension) {
-            case "png", "jpg", "jpeg", "gif", "bmp", "webp" -> new FontIcon(FontAwesomeRegular.FILE_IMAGE);
-            case "mp4", "webm", "avi", "mov", "flv", "wmv", "mkv" -> new FontIcon(FontAwesomeRegular.FILE_VIDEO);
-            case "mp3", "wav", "flac", "ogg", "m4a", "wma", "aac" -> new FontIcon(FontAwesomeRegular.FILE_AUDIO);
-            case "zip", "rar", "7z", "tar", "gz", "xz", "bz2" -> new FontIcon(FontAwesomeRegular.FILE_ARCHIVE);
-            case "csv", "tsv", "xls", "xlsx", "ods", "dbf", "sql", "json", "xml", "yaml", "yml" ->
-                new FontIcon(FontAwesomeRegular.FILE_EXCEL);
-            case "pdf" -> new FontIcon(FontAwesomeRegular.FILE_PDF);
-            case "doc", "docx", "odt", "rtf", "txt", "md" -> new FontIcon(FontAwesomeRegular.FILE_WORD);
-            case "ppt", "pptx", "odp" -> new FontIcon(FontAwesomeRegular.FILE_POWERPOINT);
-            case "html", "htm", "css", "js", "ts", "java", "py", "c", "cpp", "h", "hpp", "cs", "php", "rb", "go", "rs",
-                "kt", "swift", "dart", "groovy", "gradle", "kts", "sh", "bat", "cmd", "ps1" ->
-                new FontIcon(FontAwesomeRegular.FILE_CODE);
-            default -> new FontIcon(FontAwesomeRegular.FILE_ALT);
-        };
+        return FileIcons.icon(path);
     }
 
     /**
@@ -503,5 +477,33 @@ public final class FileUtils {
 
             pane.getSelectionModel().select(terminalTab);
         });
+    }
+
+    /**
+     * Checks whether data starts with the gzip signature {@code 1F 8B}.
+     *
+     * @param data data to inspect, of which only the first two bytes are read
+     * @return true if the data begins with the gzip signature
+     */
+    public static boolean isGzipData(byte[] data) {
+        return data.length >= 2 && (data[0] & 0xFF) == 0x1F && (data[1] & 0xFF) == 0x8B;
+    }
+
+    /**
+     * Checks whether data starts with a zlib header that can be inflated without a preset dictionary: deflate
+     * compression, a window of at most 32 KiB and a valid header checksum. This accepts every header the JDK
+     * {@link java.util.zip.Deflater} writes, such as {@code 78 01}, {@code 78 5E}, {@code 78 9C} and {@code 78 DA}.
+     *
+     * @param data data to inspect, of which only the first two bytes are read
+     * @return true if the data begins with a usable zlib header
+     */
+    public static boolean isZlibData(byte[] data) {
+        if (data.length < 2)
+            return false;
+
+        int method = data[0] & 0xFF;
+        int flags = data[1] & 0xFF;
+        boolean presetDictionary = (flags & 0x20) != 0;
+        return (method & 0x0F) == 8 && method >> 4 <= 7 && !presetDictionary && ((method << 8) | flags) % 31 == 0;
     }
 }

@@ -128,7 +128,7 @@ public class JavaApplicationRunConfigurationType extends RunConfigurationType<Ja
     public JavaApplicationRunConfigurationData createDataInstance(@UnknownNullability Project project) {
         var data = new JavaApplicationRunConfigurationData();
         data.setName("New Java Application");
-        data.setJdk(/* project.getJDKManager().getDefaultJDK() */ JDKManager.getDefaultJDK()); // TODO
+        data.setJdk(ProjectJdks.defaultFor(project));
         data.setWorkingDirectory(project.getPath());
         return data;
     }

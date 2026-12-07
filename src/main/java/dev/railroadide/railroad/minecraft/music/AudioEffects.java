@@ -124,7 +124,7 @@ public final class AudioEffects {
             float delayed = buffer[position];
             float input = samples[index];
             buffer[position] = (float) (input + delayed * ALLPASS_FEEDBACK);
-            samples[index] = (float) (delayed - input);
+            samples[index] = delayed - input;
             position = (position + 1) % delay;
         }
     }

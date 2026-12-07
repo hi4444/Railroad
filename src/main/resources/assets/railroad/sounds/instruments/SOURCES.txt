@@ -1,0 +1,17 @@
+Recorded instruments used by the Railroad music sequencer
+
+Every recording here is in the public domain (CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/).
+No credit is required to use them or to share music and resource packs made with them. The original
+recordings were trimmed, faded out, mixed to mono, tuned where needed and encoded to Ogg Vorbis.
+
+Sources:
+- Piano: Steinway B grand piano from the Versilian Community Sample Library (VCSL) by Versilian Studios
+  (https://github.com/sgossner/VCSL), CC0 1.0.
+- Acoustic guitar: Shinyguitar archtop guitar, microphone samples, by Karoryfer Samples
+  (https://github.com/sfzinstruments/karoryfer.shinyguitar), CC0 1.0.
+- Electric guitar: Emilyguitar by Karoryfer Samples
+  (https://github.com/sfzinstruments/karoryfer.emilyguitar), CC0 1.0.
+- Nylon guitar: "Munich Nylon Guitar" by oliverharlan on Freesound
+  (https://freesound.org/people/oliverharlan/packs/42658/), CC0 1.0.
+- Electric bass: Growlybass by Karoryfer Samples (https://github.com/sfzinstruments/karoryfer.growlybass),
+  CC0 1.0.

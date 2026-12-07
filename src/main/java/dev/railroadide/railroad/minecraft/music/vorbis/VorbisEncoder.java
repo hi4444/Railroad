@@ -297,7 +297,7 @@ public final class VorbisEncoder {
         for (int index = start; index < start + PARTITION_SIZE; index++) {
             double target = coefficients[index] / floor[index];
             int steps = needsCoarse
-                ? (int) Math.clamp(Math.round(target / COARSE_STEP), -COARSE_LIMIT, COARSE_LIMIT)
+                ? Math.clamp(Math.round(target / COARSE_STEP), -COARSE_LIMIT, COARSE_LIMIT)
                 : 0;
             coarse[index] = (byte) steps;
             fine[index] = (byte) Math.clamp(Math.round(target - steps * COARSE_STEP), -FINE_LIMIT, FINE_LIMIT);
@@ -622,7 +622,7 @@ public final class VorbisEncoder {
 
     private static int floorValueFor(double amplitude) {
         double index = Math.log(amplitude / FLOOR_TABLE[0]) / Math.log(FLOOR_TABLE[1] / FLOOR_TABLE[0]);
-        return (int) Math.clamp(Math.round(index / FLOOR_MULTIPLIER), 0, FLOOR_RANGE - 1);
+        return Math.clamp(Math.round(index / FLOOR_MULTIPLIER), 0, FLOOR_RANGE - 1);
     }
 
     private static double[] createFloorTable() {
@@ -643,7 +643,12 @@ public final class VorbisEncoder {
         }
 
         Arrays.sort(order, (first, second) -> Integer.compare(FLOOR_POINTS[first], FLOOR_POINTS[second]));
-        return Arrays.stream(order).mapToInt(Integer::intValue).toArray();
+        int[] sorted = new int[order.length];
+        for (int index = 0; index < order.length; index++) {
+            sorted[index] = order[index];
+        }
+
+        return sorted;
     }
 
     private static int[][] neighbors() {

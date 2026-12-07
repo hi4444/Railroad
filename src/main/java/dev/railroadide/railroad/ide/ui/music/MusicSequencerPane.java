@@ -70,11 +70,14 @@ import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
 
 /**
- * Music sequencer for {@code .music.json} files: notes are drawn on a piano roll, played by built-in synth voices or
- * custom sound files, and exported as mono Ogg Vorbis files for Minecraft, optionally straight into a resource pack
- * with a {@code sounds.json} entry. Changes are saved automatically.
+ * Music sequencer: notes are drawn on a piano roll, played by built-in synth voices, recorded instruments or custom
+ * sound files, and exported as mono Ogg Vorbis files for Minecraft, optionally straight into a resource pack with a
+ * {@code sounds.json} entry.
+ * <p>
+ * A sequencer opened on a {@code .music.json} file saves changes to it automatically. One opened from the Tools menu
+ * with {@link #untitled(Path)} has no file and keeps the song only while it is open.
  */
-public class MusicSequencerPane extends BorderPane {
+public final class MusicSequencerPane extends BorderPane {
     /**
      * Note lengths offered in the toolbar, in steps.
      */
@@ -83,6 +86,7 @@ public class MusicSequencerPane extends BorderPane {
     private static final float[] DELETE_SOUND = FeedbackSounds.pop(SongRenderer.SAMPLE_RATE);
     private static final KeyCombination SAVE_SHORTCUT = new KeyCodeCombination(KeyCode.S, KeyCombination.SHORTCUT_DOWN);
     private static final Duration AUTO_SAVE_DELAY = Duration.millis(750);
+    private static final String UNTITLED_NAME = "song";
 
     private final SequencerSong song;
     private final PianoRollGrid grid;
@@ -108,6 +112,7 @@ public class MusicSequencerPane extends BorderPane {
     };
 
     private Path file;
+    private Path directory;
     private SongRenderer renderer;
     private SequencerSong playingSong;
     private boolean dirty;
@@ -121,7 +126,8 @@ public class MusicSequencerPane extends BorderPane {
      */
     public MusicSequencerPane(Path file) {
         this.file = file;
-        this.renderer = new SongRenderer(file.toAbsolutePath().getParent());
+        this.directory = file.toAbsolutePath().getParent();
+        this.renderer = new SongRenderer(directory);
         getStyleClass().add("music-sequencer");
         SequencerSong loaded;
         try {
@@ -141,6 +147,31 @@ public class MusicSequencerPane extends BorderPane {
         if (song == null)
             return;
 
+        showEditor();
+    }
+
+    private MusicSequencerPane(Path directory, SequencerSong song) {
+        this.directory = directory;
+        this.renderer = new SongRenderer(directory);
+        getStyleClass().add("music-sequencer");
+        this.song = song;
+        this.grid = new PianoRollGrid(song, this::selectedInstrument, this::newNoteLength);
+        showEditor();
+    }
+
+    /**
+     * Starts a new song that is not saved to a file. It is kept only while the sequencer is open and is shared by
+     * exporting it.
+     *
+     * @param directory the folder that file choosers and resource pack exports start in, usually the project folder,
+     *            or null for none
+     * @return a sequencer showing an empty song
+     */
+    public static MusicSequencerPane untitled(Path directory) {
+        return new MusicSequencerPane(directory, new SequencerSong());
+    }
+
+    private void showEditor() {
         autoSave.setOnFinished(_ -> saveIfFileExists());
         setTop(createToolbar());
         setCenter(grid);
@@ -156,7 +187,7 @@ public class MusicSequencerPane extends BorderPane {
     /**
      * Returns the edited file.
      *
-     * @return the song file
+     * @return the song file, or null for a song opened with {@link #untitled(Path)}
      */
     public Path getFile() {
         return file;
@@ -170,7 +201,8 @@ public class MusicSequencerPane extends BorderPane {
      */
     public void setFile(Path file) {
         this.file = Objects.requireNonNull(file);
-        this.renderer = new SongRenderer(file.toAbsolutePath().getParent());
+        this.directory = file.toAbsolutePath().getParent();
+        this.renderer = new SongRenderer(directory);
     }
 
     /**
@@ -183,11 +215,11 @@ public class MusicSequencerPane extends BorderPane {
     }
 
     /**
-     * Writes the song to its file if it has unsaved changes.
+     * Writes the song to its file if it has unsaved changes. Does nothing for a song without a file.
      */
     public void save() {
         autoSave.stop();
-        if (song == null || !dirty)
+        if (song == null || file == null || !dirty)
             return;
 
         try {
@@ -203,7 +235,7 @@ public class MusicSequencerPane extends BorderPane {
     }
 
     private void saveIfFileExists() {
-        if (song != null && !Files.exists(file)) {
+        if (song != null && (file == null || !Files.exists(file))) {
             autoSave.stop();
             return;
         }
@@ -300,6 +332,9 @@ public class MusicSequencerPane extends BorderPane {
             dirty = true;
             save();
         });
+
+        saveButton.setVisible(file != null);
+        saveButton.setManaged(file != null);
 
         var export = new RRButton("railroad.music_sequencer.export", FontAwesomeSolid.FILE_EXPORT);
         export.setVariant(ButtonVariant.SECONDARY);
@@ -677,7 +712,6 @@ public class MusicSequencerPane extends BorderPane {
             "railroad.music_sequencer.instrument.add_sound"));
         chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Audio",
             AudioSampleLoader.SUPPORTED_EXTENSIONS.stream().map(extension -> "*." + extension).toList()));
-        Path directory = file.toAbsolutePath().getParent();
         if (directory != null && Files.isDirectory(directory)) {
             chooser.setInitialDirectory(directory.toFile());
         }
@@ -701,9 +735,9 @@ public class MusicSequencerPane extends BorderPane {
     }
 
     private String storedSoundPath(Path sound) {
-        Path directory = file.toAbsolutePath().getParent();
         Path absolute = sound.toAbsolutePath().normalize();
-        if (directory != null && absolute.getRoot() != null && absolute.getRoot().equals(directory.getRoot()))
+        if (file != null && directory != null && absolute.getRoot() != null
+            && absolute.getRoot().equals(directory.getRoot()))
             return directory.relativize(absolute).toString().replace(File.separatorChar, '/');
 
         return absolute.toString();
@@ -788,7 +822,6 @@ public class MusicSequencerPane extends BorderPane {
         chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(extension.toUpperCase(Locale.ROOT),
             "*." + extension));
         chooser.setInitialFileName(baseName() + "." + extension);
-        Path directory = file.toAbsolutePath().getParent();
         if (directory != null && Files.isDirectory(directory)) {
             chooser.setInitialDirectory(directory.toFile());
         }
@@ -815,7 +848,7 @@ public class MusicSequencerPane extends BorderPane {
         RRTextField subtitle = textField("");
         var quality = new Spinner<Integer>(VorbisEncoder.MINIMUM_QUALITY, VorbisEncoder.MAXIMUM_QUALITY,
             VorbisEncoder.DEFAULT_QUALITY);
-        RRTextField target = textField(defaultExportRoot().toString());
+        RRTextField target = textField(Objects.toString(defaultExportRoot(), ""));
         HBox.setHgrow(target, Priority.ALWAYS);
         var browse = new RRButton("railroad.music_sequencer.export.browse");
         browse.setOnAction(_ -> {
@@ -869,12 +902,7 @@ public class MusicSequencerPane extends BorderPane {
         runExport(() -> {
             float[] samples = renderer.render(snapshot);
             byte[] ogg = VorbisEncoder.encode(samples, SongRenderer.SAMPLE_RATE, quality);
-            Path written = ResourcePackSoundExporter.export(root, namespace, soundPath, ogg, subtitle);
-            if (snapshot.instruments().stream().anyMatch(SequencerSong.Instrument::isSampled)) {
-                ResourcePackSoundExporter.writeInstrumentCredits(root, namespace);
-            }
-
-            return written;
+            return ResourcePackSoundExporter.export(root, namespace, soundPath, ogg, subtitle);
         }, event);
     }
 
@@ -913,6 +941,9 @@ public class MusicSequencerPane extends BorderPane {
     }
 
     private String baseName() {
+        if (file == null)
+            return UNTITLED_NAME;
+
         String name = file.getFileName().toString();
         return name.endsWith("." + SequencerSongFormat.EXTENSION)
             ? name.substring(0, name.length() - SequencerSongFormat.EXTENSION.length() - 1)
@@ -920,7 +951,6 @@ public class MusicSequencerPane extends BorderPane {
     }
 
     private Path defaultExportRoot() {
-        Path directory = file.toAbsolutePath().getParent();
         for (Path candidate = directory; candidate != null; candidate = candidate.getParent()) {
             Path resources = candidate.resolve("src").resolve("main").resolve("resources");
             if (Files.isDirectory(resources))

@@ -1,17 +1,50 @@
 .create-file-dialog {
     -fx-spacing: 6px;
-    -fx-pref-width: 400px;
+    -fx-pref-width: 440px;
 }
 
 .create-file-dialog .label {
     -fx-text-fill: -color-fg-default;
 }
 
-.create-file-dialog .create-file-dialog-location,
+.create-file-dialog .create-file-dialog-location {
+    -fx-padding: 4px 8px;
+    -fx-background-color: -color-bg-subtle;
+    -fx-background-radius: 6px;
+    -fx-graphic-text-gap: 6px;
+    -fx-text-fill: -color-fg-muted;
+}
+
+.create-file-dialog .create-file-dialog-section {
+    -fx-padding: 6px 0 0 0;
+    -fx-font-weight: bold;
+}
+
+.create-file-dialog .create-file-dialog-template .create-file-dialog-extension {
+    -fx-text-fill: -color-fg-subtle;
+    -fx-font-family: "JetBrains Mono", "Consolas", "Monospaced";
+}
+
+.create-file-dialog .create-file-dialog-status {
+    -fx-padding: 4px 0 0 0;
+    -fx-graphic-text-gap: 6px;
+}
+
 .create-file-dialog .create-file-dialog-preview {
     -fx-text-fill: -color-fg-muted;
 }
 
-.create-file-dialog .create-file-dialog-error {
+.create-file-dialog .create-file-dialog-error,
+.create-file-dialog .create-file-dialog-error .ikonli-font-icon {
     -fx-text-fill: -color-danger-fg;
+    -fx-icon-color: -color-danger-fg;
+}
+
+.create-file-dialog .create-file-dialog-source {
+    -fx-font-family: "JetBrains Mono", "Consolas", "Monospaced";
+    -fx-background-color: -color-bg-subtle;
+    -fx-background-radius: 6px;
+    -fx-border-color: -color-border-default;
+    -fx-border-radius: 6px;
+    -fx-padding: 8px 10px;
 }

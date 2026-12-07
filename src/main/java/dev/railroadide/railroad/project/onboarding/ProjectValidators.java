@@ -8,6 +8,7 @@ import javafx.beans.binding.BooleanBinding;
 import javafx.beans.property.BooleanProperty;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.beans.value.ObservableValue;
 import okhttp3.Request;
 import okhttp3.Response;
 
@@ -16,6 +17,7 @@ import java.net.HttpURLConnection;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.function.Supplier;
 import java.util.Locale;
 import java.util.jar.JarFile;
 import java.nio.file.DirectoryStream;
@@ -38,7 +40,85 @@ public class ProjectValidators {
      * @return the validation status and localized message, if any
      */
     public static ValidationResult validateDirectoryPath(TextField field) {
-        return validatePath(field, true);
+        return validatePath(field, true, true);
+    }
+
+    /**
+     * Checks the folder a new project is created in. The project gets its own folder named after it inside this one, so
+     * other files here are fine; instead it warns when that project folder already exists with files in it.
+     *
+     * @param field text field containing the parent folder
+     * @param projectName supplies the project name typed so far
+     * @return the validation status and localized message, if any
+     */
+    public static ValidationResult validateProjectLocation(TextField field, Supplier<String> projectName) {
+        ValidationResult result = validatePath(field, true, false);
+        if (result.status() == ValidationResult.Status.ERROR)
+            return result;
+
+        ValidationResult target = validateProjectFolder(field.getText(), projectName.get());
+        return target.status() == ValidationResult.Status.OK ? result : target;
+    }
+
+    /**
+     * Checks a project name as {@link #validateProjectName(TextField)} does, then warns when the folder the project
+     * would
+     * be created in already exists with files in it.
+     *
+     * @param field text field containing the project name
+     * @param location supplies the parent folder typed so far
+     * @return the validation status and localized message, if any
+     */
+    public static ValidationResult validateProjectName(TextField field, Supplier<String> location) {
+        ValidationResult result = validateProjectName(field);
+        if (result.status() != ValidationResult.Status.OK)
+            return result;
+
+        return validateProjectFolder(location.get(), field.getText());
+    }
+
+    /**
+     * Checks the folder a project named {@code projectName} would be created in inside {@code location}.
+     *
+     * @param location the parent folder, or null when not chosen yet
+     * @param projectName the project name, or null when not typed yet
+     * @return a warning when the project folder has files in it, an error when a file has its name, otherwise ok
+     */
+    public static ValidationResult validateProjectFolder(String location, String projectName) {
+        if (location == null || location.isBlank() || projectName == null || projectName.isBlank())
+            return ValidationResult.ok();
+
+        Path target;
+        try {
+            target = Path.of(location).resolve(projectName.strip());
+        } catch (InvalidPathException exception) {
+            return ValidationResult.ok();
+        }
+
+        if (Files.isRegularFile(target))
+            return ValidationResult.error("railroad.project.creation.location.error.project_is_file");
+
+        if (!Files.isDirectory(target))
+            return ValidationResult.ok();
+
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(target)) {
+            if (stream.iterator().hasNext())
+                return ValidationResult.warning("railroad.project.creation.location.warning.project_exists");
+        } catch (IOException _) {
+            return ValidationResult.error("railroad.project.creation.location.error.not_readable");
+        }
+
+        return ValidationResult.ok();
+    }
+
+    /**
+     * Reads the text of a text field that may not have been created yet.
+     *
+     * @param field the bound text field
+     * @return a supplier of its current text, or of null while there is no field
+     */
+    public static Supplier<String> textOf(ObservableValue<TextField> field) {
+        return () -> field.getValue() == null ? null : field.getValue().getText();
     }
 
     /**
@@ -70,7 +150,7 @@ public class ProjectValidators {
      * @return the validation status and localized message, if any
      */
     public static ValidationResult validateFilePath(TextField field, String extension) {
-        ValidationResult result = validatePath(field, false);
+        ValidationResult result = validatePath(field, false, true);
         if (result.status() == ValidationResult.Status.ERROR)
             return result;
 
@@ -104,7 +184,7 @@ public class ProjectValidators {
         }
     }
 
-    private static ValidationResult validatePath(TextField field, boolean expectDirectory) {
+    private static ValidationResult validatePath(TextField field, boolean expectDirectory, boolean warnIfNotEmpty) {
         String text = field.getText();
         if (text == null || text.isBlank())
             return ValidationResult.error("railroad.project.creation.location.error.required");
@@ -138,9 +218,7 @@ public class ProjectValidators {
                 return ValidationResult.error("railroad.project.creation.location.error.not_directory");
 
             try (DirectoryStream<Path> stream = Files.newDirectoryStream(path)) {
-                // TODO: Do not validate if the directory is empty because we're going to create a new directory inside
-                // it
-                if (stream.iterator().hasNext())
+                if (warnIfNotEmpty && stream.iterator().hasNext())
                     return ValidationResult.warning("railroad.project.creation.location.warning.not_empty");
             } catch (IOException _) {
                 return ValidationResult.error("railroad.project.creation.location.error.not_readable");

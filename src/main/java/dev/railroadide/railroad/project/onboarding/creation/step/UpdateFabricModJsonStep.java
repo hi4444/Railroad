@@ -10,18 +10,24 @@ import dev.railroadide.railroad.project.ProjectContext;
 import dev.railroadide.railroad.project.ProjectData;
 import dev.railroadide.railroad.project.creation.CreationStep;
 import dev.railroadide.railroad.project.creation.ProgressReporter;
-import dev.railroadide.railroad.project.creation.modjson.*;
+import dev.railroadide.railroad.project.creation.modjson.ContactInformation;
+import dev.railroadide.railroad.project.creation.modjson.FabricModJson;
+import dev.railroadide.railroad.project.creation.modjson.Person;
+import dev.railroadide.railroad.project.creation.modjson.VersionRange;
 import dev.railroadide.railroad.project.creation.service.FilesService;
 import dev.railroadide.railroad.project.onboarding.creation.ProjectContextKeys;
 import dev.railroadide.railroad.project.onboarding.creation.StarterProjectRewriter;
 import dev.railroadide.railroad.project.onboarding.keys.FabricProjectKeys;
-import dev.railroadide.railroad.project.onboarding.keys.MavenProjectKeys;
 import dev.railroadide.railroad.project.onboarding.keys.MinecraftProjectKeys;
 import dev.railroadide.railroad.switchboard.pojo.FabricLoaderVersion;
 import dev.railroadide.railroad.switchboard.pojo.MinecraftVersion;
 
 import java.nio.file.Path;
-import java.util.*;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
 
 /**
  * Removes example assets and customizes schema-version-1 Fabric metadata from the onboarding data.

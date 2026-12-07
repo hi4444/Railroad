@@ -45,6 +45,60 @@
     -fx-fill: -color-success-fg;
 }
 
+/* Highlighting for plain log lines. Whole-line colours come first so that token colours win. */
+.console-output .paragraph-text .text.console-line-error,
+.console-output .paragraph-text .text.console-exception {
+    -fx-fill: -color-danger-fg;
+}
+
+.console-output .paragraph-text .text.console-line-warn {
+    -fx-fill: -color-warning-fg;
+}
+
+.console-output .paragraph-text .text.console-success {
+    -fx-fill: -color-success-fg;
+    -fx-font-weight: bold;
+}
+
+.console-output .paragraph-text .text.console-muted,
+.console-output .paragraph-text .text.console-stack-frame {
+    -fx-fill: -color-fg-muted;
+}
+
+.console-output .paragraph-text .text.console-source {
+    -fx-fill: -color-chart-4;
+}
+
+.console-output .paragraph-text .text.console-task {
+    -fx-fill: -color-accent-fg;
+    -fx-font-weight: bold;
+}
+
+.console-output .paragraph-text .text.console-location,
+.console-output .paragraph-text .text.console-url {
+    -fx-fill: -color-accent-fg;
+    -fx-underline: true;
+}
+
+.console-output .paragraph-text .text.console-level-error {
+    -fx-fill: -color-danger-emphasis;
+    -fx-font-weight: bold;
+}
+
+.console-output .paragraph-text .text.console-level-warn {
+    -fx-fill: -color-warning-emphasis;
+    -fx-font-weight: bold;
+}
+
+.console-output .paragraph-text .text.console-level-info {
+    -fx-fill: -color-success-fg;
+}
+
+.console-output .paragraph-text .text.console-level-debug,
+.console-output .paragraph-text .text.console-level-trace {
+    -fx-fill: -color-fg-subtle;
+}
+
 /* ANSI colours come after the stream colours so that explicit colours win. */
 .console-output .paragraph-text .text.ansi-fg-0 {
     -fx-fill: -color-fg-subtle;
