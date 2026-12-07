@@ -2,7 +2,6 @@ package dev.railroadide.railroad.minecraft.nbt;
 
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,36 +18,31 @@ public final class NbtReader {
     public static final int MAXIMUM_DEPTH = 512;
 
     private final ByteBuffer buffer;
-    private final NbtByteOrder byteOrder;
 
-    private NbtReader(byte[] data, int offset, NbtByteOrder byteOrder) {
-        this.buffer = ByteBuffer.wrap(data, offset, data.length - offset).order(byteOrder.byteOrder());
-        this.byteOrder = byteOrder;
+    private NbtReader(byte[] data) {
+        this.buffer = ByteBuffer.wrap(data);
     }
 
     /**
      * Reads the root tag at the start of uncompressed data, ignoring anything after it.
      *
      * @param data the uncompressed bytes
-     * @param byteOrder the byte order of the data
      * @return the root name and value
      * @throws NbtFormatException if the data is not valid NBT
      */
-    public static NamedTag read(byte[] data, NbtByteOrder byteOrder) throws NbtFormatException {
-        return new NbtReader(data, 0, byteOrder).readRoot();
+    public static NamedTag read(byte[] data) throws NbtFormatException {
+        return new NbtReader(data).readRoot();
     }
 
     /**
-     * Reads a root tag and requires that only zero padding follows it, which makes format detection reliable.
+     * Reads a root tag and requires that only zero padding follows it.
      *
      * @param data the uncompressed bytes
-     * @param offset the index of the root tag's type byte
-     * @param byteOrder the byte order of the data
      * @return the root name and value
      * @throws NbtFormatException if the data is not valid NBT or has trailing content
      */
-    public static NamedTag readExactly(byte[] data, int offset, NbtByteOrder byteOrder) throws NbtFormatException {
-        var reader = new NbtReader(data, offset, byteOrder);
+    public static NamedTag readExactly(byte[] data) throws NbtFormatException {
+        var reader = new NbtReader(data);
         NamedTag root = reader.readRoot();
         while (reader.buffer.hasRemaining()) {
             if (reader.buffer.get() != 0)
@@ -154,9 +148,7 @@ public final class NbtReader {
 
         byte[] bytes = new byte[length];
         buffer.get(bytes);
-        return byteOrder == NbtByteOrder.BIG_ENDIAN
-            ? ModifiedUtf8.decode(bytes)
-            : new String(bytes, StandardCharsets.UTF_8);
+        return ModifiedUtf8.decode(bytes);
     }
 
     private static int minimumPayloadSize(NbtTagType type) {

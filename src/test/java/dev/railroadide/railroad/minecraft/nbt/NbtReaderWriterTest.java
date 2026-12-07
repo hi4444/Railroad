@@ -2,8 +2,6 @@ package dev.railroadide.railroad.minecraft.nbt;
 
 import org.junit.jupiter.api.Test;
 
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -13,66 +11,45 @@ import static org.junit.jupiter.api.Assertions.*;
 
 public class NbtReaderWriterTest {
     @Test
-    public void everyTagTypeSurvivesBothByteOrders() throws NbtFormatException {
+    public void everyTagTypeSurvivesARoundTrip() throws NbtFormatException {
         var root = new NamedTag("Data", sample());
-        for (NbtByteOrder order : NbtByteOrder.values()) {
-            byte[] bytes = NbtWriter.write(root, order);
-            assertEquals(root, NbtReader.read(bytes, order), order.name());
-        }
+        assertEquals(root, NbtReader.read(NbtWriter.write(root)));
     }
 
     @Test
     public void fileReadingDetectsEveryCompression() throws NbtFormatException {
         var root = new NamedTag("", sample());
-        byte[] body = NbtWriter.write(root, NbtByteOrder.BIG_ENDIAN);
+        byte[] body = NbtWriter.write(root);
         for (NbtCompression compression : NbtCompression.values()) {
             NbtFile file = NbtFile.read(compression.compress(body));
             assertEquals(compression, file.compression());
-            assertEquals(NbtByteOrder.BIG_ENDIAN, file.byteOrder());
-            assertFalse(file.bedrockHeader());
             assertEquals(root, file.root());
         }
-    }
-
-    @Test
-    public void fileReadingDetectsBedrockEncodings() throws NbtFormatException {
-        var root = new NamedTag("", new NbtTag.CompoundTag(Map.of("LevelName", new NbtTag.StringTag("Welt"),
-            "SpawnX", new NbtTag.IntTag(-128))));
-        byte[] body = NbtWriter.write(root, NbtByteOrder.LITTLE_ENDIAN);
-
-        NbtFile structure = NbtFile.read(body);
-        assertEquals(NbtByteOrder.LITTLE_ENDIAN, structure.byteOrder());
-        assertFalse(structure.bedrockHeader());
-        assertEquals(root, structure.root());
-
-        byte[] levelDat = ByteBuffer.allocate(8 + body.length).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(10).putInt(body.length).put(body).array();
-        NbtFile level = NbtFile.read(levelDat);
-        assertTrue(level.bedrockHeader());
-        assertEquals(root, level.root());
     }
 
     @Test
     public void javaStringsUseModifiedUtf8() throws NbtFormatException {
         String text = "null\u0000 accenté snowman☃ emoji🎵";
         var root = new NamedTag(text, new NbtTag.StringTag(text));
-        byte[] bytes = NbtWriter.write(root, NbtByteOrder.BIG_ENDIAN);
-        assertEquals(root, NbtReader.read(bytes, NbtByteOrder.BIG_ENDIAN));
+        byte[] bytes = NbtWriter.write(root);
+        assertEquals(root, NbtReader.read(bytes));
         // The null character is two bytes and the emoji is two three-byte surrogates in modified UTF-8.
         assertEquals(text.length() + 1 + 1 + 2 + 2 * 2, ModifiedUtf8.encode(text).length);
     }
 
     @Test
     public void malformedDataFailsWithFormatException() {
-        assertThrows(NbtFormatException.class, () -> NbtReader.read(new byte[0], NbtByteOrder.BIG_ENDIAN));
-        assertThrows(NbtFormatException.class, () -> NbtReader.read(new byte[]{0}, NbtByteOrder.BIG_ENDIAN));
-        assertThrows(NbtFormatException.class, () -> NbtReader.read(new byte[]{13, 0, 0}, NbtByteOrder.BIG_ENDIAN));
+        assertThrows(NbtFormatException.class, () -> NbtReader.read(new byte[0]));
+        assertThrows(NbtFormatException.class, () -> NbtReader.read(new byte[]{0}));
+
+        assertThrows(NbtFormatException.class, () -> NbtReader.read(new byte[]{13, 0, 0}));
+
         byte[] hugeArray = {7, 0, 0, 0x7F, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF};
 
-        assertThrows(NbtFormatException.class, () -> NbtReader.read(hugeArray, NbtByteOrder.BIG_ENDIAN));
-        byte[] truncated = NbtWriter.write(new NamedTag("", sample()), NbtByteOrder.BIG_ENDIAN);
+        assertThrows(NbtFormatException.class, () -> NbtReader.read(hugeArray));
+        byte[] truncated = NbtWriter.write(new NamedTag("", sample()));
         byte[] cut = Arrays.copyOf(truncated, truncated.length / 2);
-        assertThrows(NbtFormatException.class, () -> NbtReader.read(cut, NbtByteOrder.BIG_ENDIAN));
+        assertThrows(NbtFormatException.class, () -> NbtReader.read(cut));
         assertThrows(NbtFormatException.class, () -> NbtFile.read(new byte[]{'h', 'i', '!'}));
     }
 
@@ -83,8 +60,8 @@ public class NbtReaderWriterTest {
             deep = NbtTag.ListTag.of(List.of(deep));
         }
 
-        byte[] bytes = NbtWriter.write(new NamedTag("", deep), NbtByteOrder.BIG_ENDIAN);
-        assertThrows(NbtFormatException.class, () -> NbtReader.read(bytes, NbtByteOrder.BIG_ENDIAN));
+        byte[] bytes = NbtWriter.write(new NamedTag("", deep));
+        assertThrows(NbtFormatException.class, () -> NbtReader.read(bytes));
     }
 
     @Test

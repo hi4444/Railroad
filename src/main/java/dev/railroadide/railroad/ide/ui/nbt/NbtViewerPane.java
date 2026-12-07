@@ -46,7 +46,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Read-only browser for NBT files: level.dat, player data, structures, schematics, Bedrock files and region files.
+ * Read-only browser for NBT files: level.dat, player data, structures, schematics and region files.
  * Shows the tag tree, the SNBT of the selected tag and its {@code /data} path, and searches keys and values.
  */
 public class NbtViewerPane extends BorderPane {
@@ -202,11 +202,8 @@ public class NbtViewerPane extends BorderPane {
         }
 
         NbtFile nbtFile = NbtFile.read(file);
-        String status = L18n.localize("railroad.nbt_viewer.status.file", nbtFile.byteOrder().displayName(),
-            nbtFile.compression().displayName(), FileUtils.humanReadableByteCount(file));
-        if (nbtFile.bedrockHeader()) {
-            status += " · " + L18n.localize("railroad.nbt_viewer.status.bedrock_header");
-        }
+        String status = L18n.localize("railroad.nbt_viewer.status.file", nbtFile.compression().displayName(),
+            FileUtils.humanReadableByteCount(file));
 
         NamedTag root = nbtFile.root();
         String label = root.name().isEmpty() ? L18n.localize("railroad.nbt_viewer.root") : root.name();

@@ -135,7 +135,7 @@ public final class RegionFile {
             default -> throw new NbtFormatException("Unknown chunk compression " + compressionType);
         };
 
-        return NbtReader.read(compression.decompress(stored), NbtByteOrder.BIG_ENDIAN);
+        return NbtReader.read(compression.decompress(stored));
     }
 
     private Path externalChunkPath(RegionChunk chunk) throws NbtFormatException {

@@ -68,7 +68,7 @@ public class RegionFileTest {
     }
 
     private static byte[] bytes(NamedTag tag) {
-        return NbtWriter.write(tag, NbtByteOrder.BIG_ENDIAN);
+        return NbtWriter.write(tag);
     }
 
     private static void writeChunk(

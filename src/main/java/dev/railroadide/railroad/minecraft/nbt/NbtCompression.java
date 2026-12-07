@@ -15,7 +15,7 @@ import java.util.zip.InflaterInputStream;
  */
 public enum NbtCompression {
     /**
-     * Stored without compression, as in Bedrock files and some region chunks.
+     * Stored without compression, as in some region chunks.
      */
     NONE("None"),
     /**

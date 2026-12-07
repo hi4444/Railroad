@@ -2,7 +2,6 @@ package dev.railroadide.railroad.minecraft.nbt;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 /**
@@ -10,23 +9,16 @@ import java.util.Map;
  */
 public final class NbtWriter {
     private final ByteArrayOutputStream output = new ByteArrayOutputStream();
-    private final NbtByteOrder byteOrder;
-    private final ByteBuffer scratch;
-
-    private NbtWriter(NbtByteOrder byteOrder) {
-        this.byteOrder = byteOrder;
-        this.scratch = ByteBuffer.allocate(Long.BYTES).order(byteOrder.byteOrder());
-    }
+    private final ByteBuffer scratch = ByteBuffer.allocate(Long.BYTES);
 
     /**
      * Encodes a named root tag.
      *
      * @param root the root name and value
-     * @param byteOrder the byte order to write
      * @return the uncompressed bytes
      */
-    public static byte[] write(NamedTag root, NbtByteOrder byteOrder) {
-        var writer = new NbtWriter(byteOrder);
+    public static byte[] write(NamedTag root) {
+        var writer = new NbtWriter();
         writer.output.write(root.tag().type().identifier());
         writer.writeString(root.name());
         writer.writePayload(root.tag());
@@ -95,9 +87,7 @@ public final class NbtWriter {
     }
 
     private void writeString(String text) {
-        byte[] bytes = byteOrder == NbtByteOrder.BIG_ENDIAN
-            ? ModifiedUtf8.encode(text)
-            : text.getBytes(StandardCharsets.UTF_8);
+        byte[] bytes = ModifiedUtf8.encode(text);
         if (bytes.length > 0xFFFF)
             throw new IllegalArgumentException("NBT strings are limited to 65535 encoded bytes");
 
