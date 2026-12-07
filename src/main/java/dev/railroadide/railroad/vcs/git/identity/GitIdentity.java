@@ -13,4 +13,5 @@ public record GitIdentity(
     String email,
     GitSigningStatus signing,
     String gitVersion
-) {}
+) {
+}

@@ -7,10 +7,10 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class LanguageSupportsTest {
+public class LanguageSupportsTest {
 
     @Test
-    void initializeRegistersBuiltInSupportsOnce() {
+    public void initializeRegistersBuiltInSupportsOnce() {
         try {
             LanguageSupports.reset();
 
@@ -21,7 +21,7 @@ class LanguageSupportsTest {
 
             assertEquals(first, second);
             assertTrue(LanguageSupportRegistry.contains(JavaLanguageSupport.LANGUAGE_ID));
-            assertEquals(3, second.size());
+            assertEquals(5, second.size());
         } finally {
             LanguageSupports.reset();
             LanguageSupports.initialize();
@@ -29,7 +29,7 @@ class LanguageSupportsTest {
     }
 
     @Test
-    void resetClearsRegisteredSupports() {
+    public void resetClearsRegisteredSupports() {
         try {
             LanguageSupports.reset();
             LanguageSupports.initialize();

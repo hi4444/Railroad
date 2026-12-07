@@ -1,12 +1,10 @@
 package dev.railroadide.railroad.ide.language;
 
-import dev.railroadide.railroad.ide.completion.CompletionProvider;
-import dev.railroadide.railroad.ide.diagnostics.DiagnosticsProvider;
-import dev.railroadide.railroad.ide.signature.SignatureHelpProvider;
-import org.jspecify.annotations.Nullable;
-
 import java.util.Set;
 
+/**
+ * Provides language identity and immutable extensions with optional text features disabled by default.
+ */
 public abstract class BaseLanguageSupport implements LanguageSupport {
     private final String languageId;
     private final String displayName;
@@ -31,20 +29,5 @@ public abstract class BaseLanguageSupport implements LanguageSupport {
     @Override
     public Set<String> fileExtensions() {
         return extensions;
-    }
-
-    @Override
-    public @Nullable LanguageFeatureFactory<DiagnosticsProvider> diagnosticsFactory() {
-        return null;
-    }
-
-    @Override
-    public @Nullable LanguageFeatureFactory<CompletionProvider> completionFactory() {
-        return null;
-    }
-
-    @Override
-    public @Nullable LanguageFeatureFactory<SignatureHelpProvider> signatureHelpFactory() {
-        return null;
     }
 }

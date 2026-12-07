@@ -4,6 +4,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.railroadide.railroad.Railroad;
+import dev.railroadide.railroad.command.Command;
+import dev.railroadide.railroad.command.CommandRegistry;
 import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.ui.RRButton;
 import dev.railroadide.railroad.ui.RRCard;
@@ -21,10 +23,15 @@ import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCombination;
+import javafx.scene.input.MouseButton;
 import javafx.scene.layout.*;
 import org.kordamp.ikonli.fontawesome6.FontAwesomeSolid;
 
 import java.util.*;
+
+/**
+ * Settings view that lists, filters, and edits the application's keybinds.
+ */
 public class KeybindsList extends RRVBox {
     private final Map<String, List<KeybindData>> keybinds = new LinkedHashMap<>();
 
@@ -41,10 +48,18 @@ public class KeybindsList extends RRVBox {
     private String pendingEditKey;
     private int pendingEditIndex = -1;
 
+    /**
+     * Creates a keybind list initialized from the registered defaults.
+     */
     public KeybindsList() {
         this(null);
     }
 
+    /**
+     * Creates a keybind list with the supplied saved bindings.
+     *
+     * @param initialKeybinds saved bindings to load, or {@code null} to use defaults
+     */
     public KeybindsList(Map<String, List<KeybindData>> initialKeybinds) {
         getStyleClass().add("keybinds-pane");
         setFillWidth(true);
@@ -56,12 +71,22 @@ public class KeybindsList extends RRVBox {
         loadKeybinds(initialKeybinds);
     }
 
+    /**
+     * Returns a defensive copy of the currently edited bindings.
+     *
+     * @return keybind IDs mapped to their configured combinations
+     */
     public Map<String, List<KeybindData>> getKeybinds() {
         Map<String, List<KeybindData>> copy = new LinkedHashMap<>();
         keybinds.forEach((id, bindings) -> copy.put(id, new ArrayList<>(bindings)));
         return copy;
     }
 
+    /**
+     * Replaces the edited bindings and refreshes the visible list.
+     *
+     * @param incoming saved bindings to apply after loading registered defaults, or {@code null}
+     */
     public void loadKeybinds(Map<String, List<KeybindData>> incoming) {
         keybinds.clear();
 
@@ -77,15 +102,13 @@ public class KeybindsList extends RRVBox {
     }
 
     private void createHeader() {
-        var title = new LocalizedLabel("railroad.settings.keybinds.title");
-        title.getStyleClass().add("keybinds-header-title");
         var subtitle = new LocalizedLabel("railroad.settings.keybinds.subtitle");
         subtitle.getStyleClass().add("keybinds-header-subtitle");
 
         searchField.setLocalizedPlaceholder("railroad.settings.keybinds.search");
         searchField.textProperty().addListener((obs, oldText, newText) -> renderKeybindCards());
 
-        var headerBox = new VBox(title, subtitle);
+        var headerBox = new VBox(subtitle);
         headerBox.getStyleClass().add("keybinds-header");
 
         getChildren().addAll(headerBox, searchField);
@@ -123,9 +146,13 @@ public class KeybindsList extends RRVBox {
         Set<String> seenCategories = new LinkedHashSet<>();
         keybinds.keySet().forEach(id -> {
             Keybind keybind = KeybindHandler.getKeybind(id);
-            if (keybind == null) return;
+            if (keybind == null)
+                return;
+
             KeybindCategory category = keybind.getCategory();
-            if (category == null) return;
+            if (category == null)
+                return;
+
             if (seenCategories.add(category.id())) {
                 categoryBar.getChildren().add(createCategoryChip(category.titleKey(), category.id()));
             }
@@ -146,17 +173,18 @@ public class KeybindsList extends RRVBox {
     }
 
     private ToggleButton createCategoryChip(String localizationKey, String categoryId) {
-        ToggleButton chip = new ToggleButton();
+        var chip = new ToggleButton();
         chip.getStyleClass().add("keybinds-category-chip");
         chip.setToggleGroup(categoryToggleGroup);
         chip.setUserData(categoryId);
-        chip.textProperty().bind(Bindings.createStringBinding(() ->
-                localizationKey == null ? "" : L18n.localize(localizationKey),
-            L18n.currentLanguageProperty()));
+        chip.textProperty()
+            .bind(Bindings.createStringBinding(() -> localizationKey == null ? "" : L18n.localize(localizationKey),
+                L18n.currentLanguageProperty()));
         chip.setOnAction(event -> {
             activeCategoryId = categoryId;
             renderKeybindCards();
         });
+
         return chip;
     }
 
@@ -187,9 +215,9 @@ public class KeybindsList extends RRVBox {
     }
 
     private boolean matchesCategory(String keybindId) {
-        if (activeCategoryId == null || activeCategoryId.isBlank()) {
+        if (activeCategoryId == null || activeCategoryId.isBlank())
             return true;
-        }
+
         Keybind keybind = KeybindHandler.getKeybind(keybindId);
         return keybind != null &&
             keybind.getCategory() != null &&
@@ -197,7 +225,9 @@ public class KeybindsList extends RRVBox {
     }
 
     private boolean matchesSearch(String keybindId, String query) {
-        if (query.isBlank()) return true;
+        if (query.isBlank())
+            return true;
+
         String display = getDisplayName(keybindId).toLowerCase(Locale.ENGLISH);
         return display.contains(query) || keybindId.toLowerCase(Locale.ENGLISH).contains(query);
     }
@@ -209,7 +239,7 @@ public class KeybindsList extends RRVBox {
         var title = new LocalizedLabel(localizationKeyFor(keybindId));
         title.getStyleClass().add("keybind-card-title");
 
-        var subtitle = createSubtitleLabel(keybindId);
+        LocalizedLabel subtitle = createSubtitleLabel(keybindId);
         if (subtitle != null) {
             subtitle.getStyleClass().add("keybind-card-subtitle");
         }
@@ -251,16 +281,14 @@ public class KeybindsList extends RRVBox {
 
     private LocalizedLabel createSubtitleLabel(String keybindId) {
         String descriptionKey = localizationKeyFor(keybindId) + ".description";
-        if (L18n.isKeyValid(descriptionKey)) {
+        if (L18n.isKeyValid(descriptionKey))
             return new LocalizedLabel(descriptionKey);
-        }
 
         Keybind keybind = KeybindHandler.getKeybind(keybindId);
         if (keybind != null && keybind.getCategory() != null) {
             String categoryKey = keybind.getCategory().titleKey();
-            if (categoryKey != null && L18n.isKeyValid(categoryKey)) {
+            if (categoryKey != null && L18n.isKeyValid(categoryKey))
                 return new LocalizedLabel(categoryKey);
-            }
         }
 
         return null;
@@ -307,39 +335,48 @@ public class KeybindsList extends RRVBox {
 
     private String getDisplayName(String keybindId) {
         String key = localizationKeyFor(keybindId);
-        if (L18n.isKeyValid(key)) {
+        if (L18n.isKeyValid(key))
             return L18n.localize(key);
-        }
+
         return keybindId;
     }
 
     private String localizationKeyFor(String keybindId) {
-        if (keybindId == null || !keybindId.contains(":")) {
-            return "railroad.settings.keybinds." + keybindId;
-        }
-        return "railroad.settings.keybinds." + keybindId.split(":", 2)[1];
+        return CommandRegistry.find(keybindId)
+            .map(Command::displayNameKey)
+            .orElseGet(() -> {
+                if (keybindId == null || !keybindId.contains(":"))
+                    return "railroad.settings.keybinds." + keybindId;
+
+                return "railroad.settings.keybinds." + keybindId.split(":", 2)[1];
+            });
     }
 
     /**
      * Converts the keybinds map to a JSON representation.
      *
-     * @param keybinds
-     * @return a JsonElement representing the keybinds.
+     * @param keybinds keybind IDs mapped to their configured combinations
+     * @return a JSON object containing the serialized bindings
      */
     public static JsonElement toJson(Map<String, List<KeybindData>> keybinds) {
         var jsonObject = new JsonObject();
         for (Map.Entry<String, List<KeybindData>> entry : keybinds.entrySet()) {
-            var keyList = new JsonArray();
+            JsonArray keyList = new JsonArray();
 
             for (KeybindData combo : entry.getValue()) {
-                var comboString = new StringBuilder(combo.keyCode().toString() + ";");
+                String input = combo.mouseButton() == null
+                    ? Objects.requireNonNullElse(combo.keyCode(), KeyCode.UNDEFINED).toString()
+                    : "Mouse:" + combo.mouseButton().name();
+                StringBuilder comboString = new StringBuilder(input).append(';');
                 if (combo.modifiers() == null || combo.modifiers().length == 0) {
                     keyList.add(comboString.toString());
                     continue;
                 }
+
                 for (KeyCombination.Modifier modifier : combo.modifiers()) {
                     comboString.append(modifier.toString()).append(",");
                 }
+
                 comboString.deleteCharAt(comboString.length() - 1);
                 keyList.add(comboString.toString());
             }
@@ -357,70 +394,51 @@ public class KeybindsList extends RRVBox {
      * @return a map of keybind IDs to lists of KeybindData.
      */
     public static Map<String, List<KeybindData>> fromJson(JsonElement json) {
-        var map = new LinkedHashMap<String, List<KeybindData>>();
+        Map<String, List<KeybindData>> map = new LinkedHashMap<String, List<KeybindData>>();
 
         for (Map.Entry<String, JsonElement> keybindJson : json.getAsJsonObject().entrySet()) {
-            var id = keybindJson.getKey();
-            var keyList = keybindJson.getValue().getAsJsonArray();
+            String id = keybindJson.getKey();
+            Iterable<JsonElement> keyList = keybindJson.getValue().getAsJsonArray();
             if (KeybindHandler.getKeybind(id) == null) {
                 Railroad.LOGGER.warn("Keybind " + id + " does not exist");
                 continue;
             }
 
+            ArrayList<KeybindData> keys = new ArrayList<KeybindData>();
             for (JsonElement keyCombo : keyList) {
-                String[] parts = keyCombo.getAsString().split(";");
-                KeyCode keyCode = KeyCode.valueOf(parts[0]);
-
-                if (parts.length < 2 || parts[1].isBlank()) {
-                    KeybindHandler.getKeybind(id).addKey(keyCode, (KeyCombination.Modifier) null);
-                    continue;
-                }
-
-                String[] modParts = parts[1].split(",");
-                List<KeyCombination.Modifier> modifiers = new ArrayList<>();
-
-                for (String mod : modParts) {
-                    switch (mod.trim()) {
-                        case "Shortcut" -> modifiers.add(KeyCombination.SHORTCUT_DOWN);
-                        case "Ctrl" -> modifiers.add(KeyCombination.CONTROL_DOWN);
-                        case "Shift" -> modifiers.add(KeyCombination.SHIFT_DOWN);
-                        case "Alt" -> modifiers.add(KeyCombination.ALT_DOWN);
-                        default -> throw new IllegalArgumentException("Unknown modifier: " + mod);
-                    }
-                }
-
-                KeybindHandler.getKeybind(id).addKey(keyCode, modifiers.toArray(new KeyCombination.Modifier[0]));
+                keys.add(parseBinding(keyCombo.getAsString()));
             }
 
-            var keys = new ArrayList<KeybindData>();
-            for (JsonElement keyCombo : keyList) {
-                var parts = keyCombo.getAsString().split(";");
-                var keyCode = KeyCode.valueOf(parts[0]);
-
-                if (parts.length == 1) {
-                    keys.add(new KeybindData(keyCode, new KeyCombination.Modifier[0]));
-                    continue;
-                }
-
-                var modParts = parts[1].split(",");
-                var modifiers = new KeyCombination.Modifier[modParts.length];
-
-                for (int i = 0; i < modParts.length; i++) {
-                    switch (modParts[i]) {
-                        case "Shortcut" -> modifiers[i] = KeyCombination.SHORTCUT_DOWN;
-                        case "Ctrl" -> modifiers[i] = KeyCombination.CONTROL_DOWN;
-                        case "Shift" -> modifiers[i] = KeyCombination.SHIFT_DOWN;
-                        case "Alt" -> modifiers[i] = KeyCombination.ALT_DOWN;
-                        default -> throw new IllegalArgumentException("Unknown modifier: " + modParts[i]);
-                    }
-                }
-
-                keys.add(new KeybindData(keyCode, modifiers));
-            }
-
+            KeybindHandler.getKeybind(id).getKeys().setAll(keys);
             map.put(id, keys);
         }
 
         return map;
+    }
+
+    private static KeybindData parseBinding(String serialized) {
+        String[] parts = serialized.split(";", -1);
+        KeyCombination.Modifier[] modifiers = parts.length < 2 || parts[1].isBlank()
+            ? new KeyCombination.Modifier[0]
+            : Arrays.stream(parts[1].split(","))
+                .map(String::trim)
+                .map(KeybindsList::parseModifier)
+                .toArray(KeyCombination.Modifier[]::new);
+
+        if (parts[0].startsWith("Mouse:"))
+            return new KeybindData(MouseButton.valueOf(parts[0].substring("Mouse:".length())), modifiers);
+
+        return new KeybindData(KeyCode.valueOf(parts[0]), modifiers);
+    }
+
+    private static KeyCombination.Modifier parseModifier(String modifier) {
+        return switch (modifier) {
+            case "Shortcut" -> KeyCombination.SHORTCUT_DOWN;
+            case "Ctrl" -> KeyCombination.CONTROL_DOWN;
+            case "Shift" -> KeyCombination.SHIFT_DOWN;
+            case "Alt" -> KeyCombination.ALT_DOWN;
+            case "Meta" -> KeyCombination.META_DOWN;
+            default -> throw new IllegalArgumentException("Unknown modifier: " + modifier);
+        };
     }
 }

@@ -1,22 +1,15 @@
 package dev.railroadide.railroad.ide.sst.semantic.api;
 
 /**
- * Semantic symbol categories used by declaration and resolution passes.
+ * An open, language-defined symbol category. Implementations must be immutable.
+ * Use a stable namespaced ID and a finite vocabulary; core consumers cannot assume Java kinds.
  */
-public enum SymbolKind {
-    PACKAGE,
-    MODULE,
-    IMPORT,
-    CLASS,
-    INTERFACE,
-    ENUM,
-    ANNOTATION,
-    RECORD,
-    FIELD,
-    METHOD,
-    CONSTRUCTOR,
-    PARAMETER,
-    LOCAL_VARIABLE,
-    TYPE_PARAMETER,
-    UNKNOWN
+@FunctionalInterface
+public interface SymbolKind {
+    /**
+     * Identifies this symbol category across provider boundaries.
+     *
+     * @return the namespaced category identifier
+     */
+    String id();
 }

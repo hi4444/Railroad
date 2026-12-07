@@ -1,8 +1,11 @@
 package dev.railroadide.railroad.ide.diagnostics.inspections;
 
+import dev.railroadide.railroad.ide.sst.java.api.JavaSymbolKind;
+import dev.railroadide.railroad.ide.sst.java.api.JavaTypes;
 import dev.railroadide.railroad.ide.diagnostics.RegisteredInspection;
 import dev.railroadide.railroad.ide.diagnostics.rules.java.JavaSemanticRules;
 import dev.railroadide.railroad.ide.sst.impl.java.JavaSyntaxKinds;
+import dev.railroadide.railroad.ide.sst.impl.java.JavaTokenType;
 import dev.railroadide.railroad.ide.sst.semantic.api.Symbol;
 import dev.railroadide.railroad.ide.sst.semantic.api.SymbolKind;
 import dev.railroadide.railroad.ide.sst.semantic.api.Type;
@@ -17,10 +20,19 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * Provides built-in Java inspections for {@link JavaSemanticRules#UNCAUGHT_CHECKED_EXCEPTION},
+ * {@link JavaSemanticRules#UNREACHABLE_CATCH}, {@link JavaSemanticRules#INVALID_EXCEPTION_TYPE},
+ * {@link JavaSemanticRules#DISALLOWED_EXCEPTION_IN_METHOD_SIGNATURE}.
+ */
 @RegisteredInspection
 public final class CoreExceptionInspection implements JavaInspectionRuleProvider {
+    /**
+     * Stable identifier used to register this inspection provider.
+     */
     public static final String ID = "railroad:core-exceptions";
 
+    private static final Type THROWABLE = new JavaTypes.DeclaredType("java.lang.Throwable", List.of());
     private static final String JAVA_METHOD_DECLARATION = "JAVA_METHOD_DECLARATION";
     private static final String JAVA_CONSTRUCTOR_DECLARATION = "JAVA_CONSTRUCTOR_DECLARATION";
     private static final String JAVA_RECORD_COMPACT_CONSTRUCTOR = "JAVA_RECORD_COMPACT_CONSTRUCTOR";
@@ -44,14 +56,18 @@ public final class CoreExceptionInspection implements JavaInspectionRuleProvider
         "JAVA_ENUM_DECLARATION",
         "JAVA_ANNOTATION_TYPE_DECLARATION",
         "JAVA_RECORD_DECLARATION",
-        "JAVA_LAMBDA_EXPRESSION"
-    );
+        "JAVA_LAMBDA_EXPRESSION");
     private static final Set<String> BANNED_EXCEPTION_TYPES_IN_METHOD_SIGNATURES = Set.of(
         "java.lang.Throwable",
         "java.lang.Exception",
         "java.lang.RuntimeException",
-        "java.lang.Error"
-    );
+        "java.lang.Error");
+    private static final Set<String> TYPE_DECLARATION_KINDS = Set.of(
+        JavaSyntaxKinds.CLASS_DECLARATION.id(),
+        JavaSyntaxKinds.INTERFACE_DECLARATION.id(),
+        JavaSyntaxKinds.ENUM_DECLARATION.id(),
+        JavaSyntaxKinds.ANNOTATION_TYPE_DECLARATION.id(),
+        JavaSyntaxKinds.RECORD_DECLARATION.id());
 
     private static final List<JavaInspectionRule> RULES = List.of(
         new SimpleJavaInspectionRule(
@@ -59,30 +75,25 @@ public final class CoreExceptionInspection implements JavaInspectionRuleProvider
             JavaSemanticRules.UNCAUGHT_CHECKED_EXCEPTION.defaultSeverity(),
             JavaSemanticRules.UNCAUGHT_CHECKED_EXCEPTION.messageTemplate(),
             Set.of("core", "exceptions"),
-            CoreExceptionInspection::reportUnhandledCheckedExceptions
-        ),
+            CoreExceptionInspection::reportUnhandledCheckedExceptions),
         new SimpleJavaInspectionRule(
             JavaSemanticRules.UNREACHABLE_CATCH.id(),
             JavaSemanticRules.UNREACHABLE_CATCH.defaultSeverity(),
             JavaSemanticRules.UNREACHABLE_CATCH.messageTemplate(),
             Set.of("core", "exceptions"),
-            CoreExceptionInspection::reportUnreachableCatches
-        ),
+            CoreExceptionInspection::reportUnreachableCatches),
         new SimpleJavaInspectionRule(
             JavaSemanticRules.INVALID_EXCEPTION_TYPE.id(),
             JavaSemanticRules.INVALID_EXCEPTION_TYPE.defaultSeverity(),
             JavaSemanticRules.INVALID_EXCEPTION_TYPE.messageTemplate(),
             Set.of("core", "exceptions"),
-            CoreExceptionInspection::reportInvalidExceptionTypes
-        ),
+            CoreExceptionInspection::reportInvalidExceptionTypes),
         new SimpleJavaInspectionRule(
             JavaSemanticRules.DISALLOWED_EXCEPTION_IN_METHOD_SIGNATURE.id(),
             JavaSemanticRules.DISALLOWED_EXCEPTION_IN_METHOD_SIGNATURE.defaultSeverity(),
             JavaSemanticRules.DISALLOWED_EXCEPTION_IN_METHOD_SIGNATURE.messageTemplate(),
             Set.of("core", "api-design"),
-            CoreExceptionInspection::reportDisallowedExceptionInMethodSignature
-        )
-    );
+            CoreExceptionInspection::reportDisallowedExceptionInMethodSignature));
 
     @Override
     public String id() {
@@ -99,9 +110,8 @@ public final class CoreExceptionInspection implements JavaInspectionRuleProvider
             String kindId = node.kind().id();
             if (!JAVA_METHOD_DECLARATION.equals(kindId)
                 && !JAVA_CONSTRUCTOR_DECLARATION.equals(kindId)
-                && !JAVA_RECORD_COMPACT_CONSTRUCTOR.equals(kindId)) {
+                && !JAVA_RECORD_COMPACT_CONSTRUCTOR.equals(kindId))
                 return;
-            }
 
             SyntaxNode body = context.directChild(node, JAVA_BLOCK);
             if (body == null)
@@ -112,6 +122,7 @@ public final class CoreExceptionInspection implements JavaInspectionRuleProvider
             for (ThrownException exception : unhandled) {
                 if (isAllowed(exception.qualifiedTypeName(), allowed, context))
                     continue;
+
                 reporter.report(exception.reportNode(), exception.qualifiedTypeName());
             }
         });
@@ -144,13 +155,25 @@ public final class CoreExceptionInspection implements JavaInspectionRuleProvider
                 || JAVA_CONSTRUCTOR_DECLARATION.equals(kindId)
                 || JAVA_RECORD_COMPACT_CONSTRUCTOR.equals(kindId)) {
                 SyntaxNode throwsClause = context.directChild(node, JAVA_THROWS_CLAUSE);
-                if (throwsClause != null)
-                    reportInvalidTypeReferences(context, reporter, throwsClause, "declared thrown type");
+                if (throwsClause != null) {
+                    for (SyntaxNode typeNode : directTypeNodes(throwsClause)) {
+                        Type type = context.inferredType(typeNode).orElse(null);
+                        if (type instanceof JavaTypes.TypeVariableType
+                            && context.isAssignable(THROWABLE, type, typeNode))
+                            continue;
+
+                        reportInvalidTypeReference(context, reporter, typeNode, "declared thrown type");
+                    }
+                }
+
                 return;
             }
 
             if (JAVA_CATCH_CLAUSE.equals(kindId)) {
-                reportInvalidTypeReferences(context, reporter, node, "caught type");
+                for (SyntaxNode typeNode : catchTypeNodes(node)) {
+                    reportInvalidTypeReference(context, reporter, typeNode, "caught type");
+                }
+
                 return;
             }
 
@@ -161,23 +184,33 @@ public final class CoreExceptionInspection implements JavaInspectionRuleProvider
             if (expression == null)
                 return;
 
-            Type thrownType = context.inferredType(expression).orElse(new Type.UnknownType("<unknown>"));
-            if (thrownType.kind() != Type.Kind.DECLARED)
+            Type thrownType = context.inferredType(expression).orElse(new JavaTypes.UnknownType("<unknown>"));
+            if (thrownType.kind() != JavaTypes.Kind.DECLARED)
                 return;
 
             String qualifiedTypeName = context.resolveQualifiedTypeName(thrownType.displayName());
             if (qualifiedTypeName == null || context.isThrowableType(qualifiedTypeName))
                 return;
 
-            reporter.reportMessage(expression, "thrown expression type '%s' must extend Throwable".formatted(qualifiedTypeName));
+            reporter.reportMessage(expression,
+                "thrown expression type '%s' must extend Throwable".formatted(qualifiedTypeName));
         });
     }
 
-    // TODO: We need to make these exceptions a user-defined policy decision rather than hardcoding them in the inspection
-    private static void reportDisallowedExceptionInMethodSignature(JavaRuleContext context, JavaInspectionRuleReporter reporter) {
-        for (SyntaxNode syntaxNode : context.nodesOfKinds(JavaSyntaxKinds.METHOD_DECLARATION.id(), JavaSyntaxKinds.CONSTRUCTOR_DECLARATION.id(), JavaSyntaxKinds.RECORD_COMPACT_CONSTRUCTOR.id())) {
+    // TODO: We need to make these exceptions a user-defined policy decision rather than hardcoding them in the
+    // inspection
+
+    private static void reportDisallowedExceptionInMethodSignature(
+        JavaRuleContext context,
+        JavaInspectionRuleReporter reporter
+    ) {
+        for (SyntaxNode syntaxNode : context.nodesOfKinds(JavaSyntaxKinds.METHOD_DECLARATION.id(),
+            JavaSyntaxKinds.CONSTRUCTOR_DECLARATION.id(), JavaSyntaxKinds.RECORD_COMPACT_CONSTRUCTOR.id())) {
             Symbol methodSymbol = context.declaredSymbol(syntaxNode).orElse(null);
             if (methodSymbol == null)
+                continue;
+
+            if (isInsidePrivateHelperType(context, syntaxNode))
                 continue;
 
             SyntaxNode throwsClauseNode = context.directChild(syntaxNode, JavaSyntaxKinds.THROWS_CLAUSE.id());
@@ -196,7 +229,24 @@ public final class CoreExceptionInspection implements JavaInspectionRuleProvider
         }
     }
 
-    private static List<ThrownException> collectUnhandledCheckedExceptions(JavaRuleContext context, SyntaxNode node, Set<String> allowed) {
+    private static boolean isInsidePrivateHelperType(JavaRuleContext context, SyntaxNode node) {
+        SyntaxNode current = node;
+        while (current != null) {
+            if (TYPE_DECLARATION_KINDS.contains(current.kind().id())
+                && context.hasDirectModifierToken(current, JavaTokenType.PRIVATE_KEYWORD))
+                return true;
+
+            current = current.parent().orElse(null);
+        }
+
+        return false;
+    }
+
+    private static List<ThrownException> collectUnhandledCheckedExceptions(
+        JavaRuleContext context,
+        SyntaxNode node,
+        Set<String> allowed
+    ) {
         String kindId = node.kind().id();
         if (EXCEPTION_ANALYSIS_BARRIERS.contains(kindId))
             return List.of();
@@ -208,6 +258,7 @@ public final class CoreExceptionInspection implements JavaInspectionRuleProvider
         for (SyntaxNode child : node.children()) {
             if (JAVA_CATCH_CLAUSE.equals(child.kind().id()) || JAVA_FINALLY_CLAUSE.equals(child.kind().id()))
                 continue;
+
             exceptions.addAll(collectUnhandledCheckedExceptions(context, child, allowed));
         }
 
@@ -222,59 +273,106 @@ public final class CoreExceptionInspection implements JavaInspectionRuleProvider
         return List.copyOf(exceptions);
     }
 
-    private static List<ThrownException> collectUnhandledFromTry(JavaRuleContext context, SyntaxNode tryStatement, Set<String> allowed) {
+    private static List<ThrownException> collectUnhandledFromTry(
+        JavaRuleContext context,
+        SyntaxNode tryStatement,
+        Set<String> allowed
+    ) {
         List<ThrownException> exceptions = new ArrayList<>();
+        List<ThrownException> tryExceptions = new ArrayList<>();
 
         for (SyntaxNode resource : directChildrenOfKind(tryStatement, JAVA_TRY_RESOURCE)) {
-            exceptions.addAll(collectUnhandledCheckedExceptions(context, resource, allowed));
-            addResourceCloseExceptions(context, resource, exceptions);
+            tryExceptions.addAll(collectUnhandledCheckedExceptions(context, resource, allowed));
+            addResourceCloseExceptions(context, resource, tryExceptions);
         }
 
         SyntaxNode tryBlock = context.directChild(tryStatement, JAVA_BLOCK);
-        List<ThrownException> tryExceptions = tryBlock == null
-            ? List.of()
-            : collectUnhandledCheckedExceptions(context, tryBlock, allowed);
+        if (tryBlock != null) {
+            tryExceptions.addAll(collectUnhandledCheckedExceptions(context, tryBlock, allowed));
+        }
 
         List<SyntaxNode> catchClauses = directChildrenOfKind(tryStatement, JAVA_CATCH_CLAUSE);
         for (ThrownException exception : tryExceptions) {
-            if (!isCaught(exception.qualifiedTypeName(), catchClauses, context))
+            if (!isCaught(exception.qualifiedTypeName(), catchClauses, context)) {
                 exceptions.add(exception);
+            }
         }
 
         for (SyntaxNode catchClause : catchClauses) {
             SyntaxNode catchBlock = context.directChild(catchClause, JAVA_BLOCK);
-            if (catchBlock != null)
-                exceptions.addAll(collectUnhandledCheckedExceptions(context, catchBlock, allowed));
+            if (catchBlock == null)
+                continue;
+
+            List<ThrownException> catchExceptions = collectUnhandledCheckedExceptions(
+                context, catchBlock, allowed);
+            List<String> catchTypes = context.catchParameterTypeNames(catchClause);
+            for (ThrownException exception : catchExceptions) {
+                if (!isRethrowOfCatchParameter(context, exception.reportNode(), catchClause)) {
+                    exceptions.add(exception);
+                    continue;
+                }
+
+                for (ThrownException tryException : tryExceptions) {
+                    if (isCoveredByAny(tryException.qualifiedTypeName(), catchTypes, context)) {
+                        exceptions.add(new ThrownException(
+                            exception.reportNode(), tryException.qualifiedTypeName()));
+                    }
+                }
+            }
         }
 
         SyntaxNode finallyClause = context.directChild(tryStatement, JAVA_FINALLY_CLAUSE);
         if (finallyClause != null) {
             SyntaxNode finallyBlock = context.directChild(finallyClause, JAVA_BLOCK);
-            if (finallyBlock != null)
+            if (finallyBlock != null) {
                 exceptions.addAll(collectUnhandledCheckedExceptions(context, finallyBlock, allowed));
+            }
         }
 
         return List.copyOf(exceptions);
     }
 
-    private static void addResourceCloseExceptions(JavaRuleContext context, SyntaxNode resource, List<ThrownException> out) {
+    private static boolean isRethrowOfCatchParameter(
+        JavaRuleContext context,
+        SyntaxNode thrownExpression,
+        SyntaxNode catchClause
+    ) {
+        SyntaxNode parameter = context.directChild(catchClause, JavaSyntaxKinds.PARAMETER.id());
+        if (parameter == null)
+            return false;
+
+        String parameterName = context.lastIdentifierLikeTokenText(parameter);
+        String expressionName = context.canonicalQualifiedName(thrownExpression);
+        return parameterName != null && parameterName.equals(expressionName);
+    }
+
+    private static void addResourceCloseExceptions(
+        JavaRuleContext context,
+        SyntaxNode resource,
+        List<ThrownException> out
+    ) {
         String resourceTypeName = context.tryResourceTypeName(resource);
         if (resourceTypeName == null || !context.isAutoCloseableType(resourceTypeName))
             return;
 
         for (String qualifiedTypeName : context.closeThrownTypeNames(resourceTypeName)) {
-            if (context.isCheckedExceptionType(qualifiedTypeName))
+            if (context.isCheckedExceptionType(qualifiedTypeName)) {
                 out.add(new ThrownException(resource, qualifiedTypeName));
+            }
         }
     }
 
-    private static void addThrownExpressionException(JavaRuleContext context, SyntaxNode throwStatement, List<ThrownException> out) {
+    private static void addThrownExpressionException(
+        JavaRuleContext context,
+        SyntaxNode throwStatement,
+        List<ThrownException> out
+    ) {
         SyntaxNode expression = context.firstDirectExpressionChild(throwStatement);
         if (expression == null)
             return;
 
-        Type thrownType = context.inferredType(expression).orElse(new Type.UnknownType("<unknown>"));
-        if (thrownType.kind() != Type.Kind.DECLARED)
+        Type thrownType = context.inferredType(expression).orElse(new JavaTypes.UnknownType("<unknown>"));
+        if (thrownType.kind() != JavaTypes.Kind.DECLARED)
             return;
 
         String qualifiedTypeName = context.resolveQualifiedTypeName(thrownType.displayName());
@@ -284,14 +382,19 @@ public final class CoreExceptionInspection implements JavaInspectionRuleProvider
         out.add(new ThrownException(expression, qualifiedTypeName));
     }
 
-    private static void addCallableThrownExceptions(JavaRuleContext context, SyntaxNode node, List<ThrownException> out) {
+    private static void addCallableThrownExceptions(
+        JavaRuleContext context,
+        SyntaxNode node,
+        List<ThrownException> out
+    ) {
         Symbol symbol = context.resolvedSymbol(node).orElse(null);
-        if (symbol == null || (symbol.kind() != SymbolKind.METHOD && symbol.kind() != SymbolKind.CONSTRUCTOR))
+        if (symbol == null || (symbol.kind() != JavaSymbolKind.METHOD && symbol.kind() != JavaSymbolKind.CONSTRUCTOR))
             return;
 
         for (String qualifiedTypeName : context.thrownTypeNames(symbol)) {
             if (!context.isCheckedExceptionType(qualifiedTypeName))
                 continue;
+
             out.add(new ThrownException(reportNodeForCallable(context, node), qualifiedTypeName));
         }
     }
@@ -302,6 +405,7 @@ public final class CoreExceptionInspection implements JavaInspectionRuleProvider
             if (selector != null)
                 return selector;
         }
+
         return node;
     }
 
@@ -314,28 +418,63 @@ public final class CoreExceptionInspection implements JavaInspectionRuleProvider
             if (isCoveredByAny(qualifiedTypeName, context.catchParameterTypeNames(catchClause), context))
                 return true;
         }
+
         return false;
     }
 
-    private static boolean isCoveredByAny(String qualifiedTypeName, Iterable<String> candidates, JavaRuleContext context) {
+    private static boolean isCoveredByAny(
+        String qualifiedTypeName,
+        Iterable<String> candidates,
+        JavaRuleContext context
+    ) {
         for (String candidate : candidates) {
             if (qualifiedTypeName.equals(candidate) || context.isSubtype(qualifiedTypeName, candidate))
                 return true;
         }
+
         return false;
     }
 
-    private static void reportInvalidTypeReferences(
+    private static void reportInvalidTypeReference(
         JavaRuleContext context,
         JavaInspectionRuleReporter reporter,
-        SyntaxNode root,
+        SyntaxNode typeNode,
         String role
     ) {
-        for (SyntaxNode typeNode : directTypeNodes(root)) {
-            String qualifiedTypeName = context.resolveQualifiedTypeName(typeNode);
-            if (qualifiedTypeName == null || context.isThrowableType(qualifiedTypeName))
-                continue;
+        String qualifiedTypeName = context.resolveQualifiedTypeName(typeNode);
+        if (qualifiedTypeName != null && !context.isThrowableType(qualifiedTypeName)) {
             reporter.reportMessage(typeNode, "%s '%s' must extend Throwable".formatted(role, qualifiedTypeName));
+        }
+    }
+
+    private static List<SyntaxNode> catchTypeNodes(SyntaxNode catchClause) {
+        List<SyntaxNode> nodes = new ArrayList<>();
+        collectCatchTypeNodes(catchClause, nodes);
+        return List.copyOf(nodes);
+    }
+
+    private static void collectCatchTypeNodes(SyntaxNode node, List<SyntaxNode> out) {
+        String kindId = node.kind().id();
+        if (JAVA_BLOCK.equals(kindId))
+            return;
+
+        if (JAVA_TYPE_REFERENCE.equals(kindId)) {
+            out.add(node);
+            return;
+        }
+
+        if (JAVA_UNION_TYPE_REFERENCE.equals(kindId)) {
+            for (SyntaxNode child : node.children()) {
+                if (JAVA_TYPE_REFERENCE.equals(child.kind().id())) {
+                    out.add(child);
+                }
+            }
+
+            return;
+        }
+
+        for (SyntaxNode child : node.children()) {
+            collectCatchTypeNodes(child, out);
         }
     }
 
@@ -354,21 +493,27 @@ public final class CoreExceptionInspection implements JavaInspectionRuleProvider
 
         if (JAVA_UNION_TYPE_REFERENCE.equals(kindId)) {
             for (SyntaxNode child : node.children()) {
-                if (JAVA_TYPE_REFERENCE.equals(child.kind().id()))
+                if (JAVA_TYPE_REFERENCE.equals(child.kind().id())) {
                     out.add(child);
+                }
             }
+
             return;
         }
-        for (SyntaxNode child : node.children())
+
+        for (SyntaxNode child : node.children()) {
             collectTypeNodes(child, out);
+        }
     }
 
     private static List<SyntaxNode> directChildrenOfKind(SyntaxNode node, String kindId) {
         List<SyntaxNode> children = new ArrayList<>();
         for (SyntaxNode child : node.children()) {
-            if (kindId.equals(child.kind().id()))
+            if (kindId.equals(child.kind().id())) {
                 children.add(child);
+            }
         }
+
         return List.copyOf(children);
     }
 

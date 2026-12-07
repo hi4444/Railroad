@@ -1,13 +1,16 @@
 package dev.railroadide.railroad.ui.localized;
 
-import dev.railroadide.railroad.utility.DesktopUtils;
+import dev.railroadide.railroad.command.ApplicationCommands;
+import dev.railroadide.railroad.command.CommandContext;
+import dev.railroadide.railroad.command.CommandMenuItems;
 import dev.railroadide.railroad.settings.keybinds.KeybindData;
 import javafx.scene.Node;
 import javafx.scene.control.MenuItem;
 
 /**
  * An extension of the JavaFX MenuItem that allows for the MenuItem's text to be localized.
- * It also supports setting a url to open when the item is clicked, additionally allows for a keybind to be set to trigger the items action.
+ * It also supports setting a url to open when the item is clicked, additionally allows for a keybind to be set to
+ * trigger the items action.
  */
 public class LocalizedMenuItem extends MenuItem {
 
@@ -27,7 +30,7 @@ public class LocalizedMenuItem extends MenuItem {
     /**
      * Creates a new LocalizedMenuItem with the specified key and graphic.
      *
-     * @param key     The localization key
+     * @param key The localization key
      * @param graphic The graphic node to display alongside the text
      */
     public LocalizedMenuItem(final String key, Node graphic) {
@@ -43,7 +46,8 @@ public class LocalizedMenuItem extends MenuItem {
      */
     public LocalizedMenuItem(final String key, String url) {
         this(key);
-        setOnAction($ -> DesktopUtils.openUrl(url));
+        CommandMenuItems.bind(this, ApplicationCommands.OPEN_LINK,
+            () -> CommandContext.withArgument(null, null, url));
     }
 
     /**
@@ -70,6 +74,8 @@ public class LocalizedMenuItem extends MenuItem {
      * @param keybindData the keybind data to associate with this menu item
      */
     public void setKeybindData(KeybindData keybindData) {
-        setAccelerator(keybindData.getKeyCodeCombination());
+        if (keybindData.keyCode() != null) {
+            setAccelerator(keybindData.getKeyCodeCombination());
+        }
     }
 }

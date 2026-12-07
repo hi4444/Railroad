@@ -21,16 +21,25 @@ import org.kordamp.ikonli.javafx.FontIcon;
  */
 public class RRTextField extends TextField implements TextFieldControl {
 
-    public static final String[] DEFAULT_STYLE_CLASSES = { "rr-text-field", "text-field" };
+    /**
+     * CSS classes installed when the field is initialized.
+     */
+    public static final String[] DEFAULT_STYLE_CLASSES = {"rr-text-field", "text-field"};
 
     private TextFieldSize size = TextFieldSize.MEDIUM;
     private ValidationState validationState = ValidationState.NONE;
     private FontIcon prefixIcon;
     private FontIcon suffixIcon;
+    /**
+     * Container populated with the field and its optional icons when an icon is configured.
+     *
+     * @return the container used to lay out the field and icons
+     */
     @Getter
     private HBox container;
 
-    private final LocalizedTextProperty localizedPromptText = new LocalizedTextProperty(this, "localizedPromptText", null);
+    private final LocalizedTextProperty localizedPromptText = new LocalizedTextProperty(this, "localizedPromptText",
+        null);
 
     /**
      * Constructs a new text field with empty text and default styling.
@@ -43,7 +52,7 @@ public class RRTextField extends TextField implements TextFieldControl {
      * Constructs a new text field with localized placeholder text and a prefix icon.
      *
      * @param localizationKey the localization key for the placeholder text
-     * @param prefixIcon      the icon to display before the text field
+     * @param prefixIcon the icon to display before the text field
      */
     public RRTextField(String localizationKey, Ikon prefixIcon) {
         this(localizationKey);
@@ -54,7 +63,7 @@ public class RRTextField extends TextField implements TextFieldControl {
      * Constructs a new text field with localized placeholder text.
      *
      * @param localizationKey the localization key for the placeholder text
-     * @param args            optional formatting arguments for the localized text
+     * @param args optional formatting arguments for the localized text
      */
     public RRTextField(String localizationKey, Object... args) {
         super();
@@ -63,6 +72,9 @@ public class RRTextField extends TextField implements TextFieldControl {
         setLocalizedPlaceholder(localizationKey, args);
     }
 
+    /**
+     * Installs styling, binds localized prompt text, prepares the icon container, and adds focus feedback.
+     */
     protected void initialize() {
         getStyleClass().setAll(RRTextField.DEFAULT_STYLE_CLASSES);
         setCursor(Cursor.TEXT);
@@ -84,7 +96,9 @@ public class RRTextField extends TextField implements TextFieldControl {
     }
 
     /**
-     * Set the text field size
+     * Sets the CSS size variant.
+     *
+     * @param size the field size to apply; must not be null
      */
     @Override
     public void setTextFieldSize(TextFieldSize size) {
@@ -93,7 +107,9 @@ public class RRTextField extends TextField implements TextFieldControl {
     }
 
     /**
-     * Set the validation state
+     * Sets the visual validation state without validating the text.
+     *
+     * @param state the validation feedback to display; must not be null
      */
     @Override
     public void setValidationState(ValidationState state) {
@@ -102,7 +118,9 @@ public class RRTextField extends TextField implements TextFieldControl {
     }
 
     /**
-     * Set a prefix icon
+     * Sets the icon before the field and rebuilds the icon container.
+     *
+     * @param iconCode the prefix icon, or null to remove it
      */
     @Override
     public void setPrefixIcon(Ikon iconCode) {
@@ -113,11 +131,14 @@ public class RRTextField extends TextField implements TextFieldControl {
         } else {
             prefixIcon = null;
         }
+
         updateIcons();
     }
 
     /**
-     * Set a suffix icon
+     * Sets the icon after the field and rebuilds the icon container.
+     *
+     * @param iconCode the suffix icon, or null to remove it
      */
     @Override
     public void setSuffixIcon(Ikon iconCode) {
@@ -133,7 +154,9 @@ public class RRTextField extends TextField implements TextFieldControl {
     }
 
     /**
-     * Set the text field as rounded
+     * Adds or removes rounded-corner styling.
+     *
+     * @param rounded true to enable rounded corners
      */
     @Override
     public void setRounded(boolean rounded) {
@@ -145,7 +168,9 @@ public class RRTextField extends TextField implements TextFieldControl {
     }
 
     /**
-     * Set the text field as outlined
+     * Adds or removes outlined field styling.
+     *
+     * @param outlined true to enable an outline
      */
     @Override
     public void setOutlined(boolean outlined) {
@@ -157,7 +182,9 @@ public class RRTextField extends TextField implements TextFieldControl {
     }
 
     /**
-     * Set the text field as disabled state
+     * Updates both JavaFX disable state and the disabled CSS class.
+     *
+     * @param disabled true to disable the field
      */
     @Override
     public void setDisabledState(boolean disabled) {
@@ -198,26 +225,32 @@ public class RRTextField extends TextField implements TextFieldControl {
             case SUCCESS -> getStyleClass().add("success");
             case ERROR -> getStyleClass().add("error");
             case WARNING -> getStyleClass().add("warning");
-            default -> {}
+            default -> {
+            }
         }
     }
 
+    /**
+     * Sets the literal prompt displayed when the field is empty.
+     *
+     * @param placeholder the prompt text
+     */
     @Override
     public void setPlaceholder(String placeholder) {
         setPromptText(placeholder);
     }
 
     /**
-     * Clear the text field with animation
+     * Fades the field out, clears its text when that fade finishes, then restores full opacity.
      */
     @Override
     public void clearWithAnimation() {
-        FadeTransition fade = new FadeTransition(Duration.millis(200), this);
+        var fade = new FadeTransition(Duration.millis(200), this);
         fade.setFromValue(1.0);
         fade.setToValue(0.5);
         fade.setOnFinished(e -> {
             setText("");
-            FadeTransition fadeBack = new FadeTransition(Duration.millis(200), this);
+            var fadeBack = new FadeTransition(Duration.millis(200), this);
             fadeBack.setFromValue(0.5);
             fadeBack.setToValue(1.0);
             fadeBack.play();
@@ -226,6 +259,12 @@ public class RRTextField extends TextField implements TextFieldControl {
         fade.play();
     }
 
+    /**
+     * Sets prompt text that follows the application's selected language.
+     *
+     * @param localizationKey the translation key for the prompt
+     * @param args formatting arguments for the translation
+     */
     @Override
     public void setLocalizedPlaceholder(String localizationKey, Object... args) {
         localizedPromptText.setTranslation(localizationKey, args);

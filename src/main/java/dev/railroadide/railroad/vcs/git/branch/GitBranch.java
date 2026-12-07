@@ -18,7 +18,8 @@ public sealed interface GitBranch permits GitBranch.LocalGitBranch, GitBranch.Re
      *
      * @return latest commit metadata, or {@code null} when unavailable
      */
-    @Nullable GitBranchLastCommit lastCommit();
+    @Nullable
+    GitBranchLastCommit lastCommit();
 
     /**
      * Returns the last commit hash when available.

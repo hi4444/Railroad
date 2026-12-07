@@ -25,15 +25,24 @@ public class RegistryManager {
     /**
      * Creates a new registry with the specified ID and type.
      *
-     * @param id   the unique identifier for the registry
+     * @param id the unique identifier for the registry
      * @param type the type of elements in the registry
-     * @param <T>  the type of elements in the registry
+     * @param <T> the type of elements in the registry
      * @return a new Registry instance
      */
     public static <T> Registry<T> createRegistry(String id, Type type) {
         return createRegistry(id, type, false);
     }
 
+    /**
+     * Creates and stores an insertion-ordered registry with the specified ID and value type.
+     * A later registry created with the same ID replaces the previous entry in the manager.
+     *
+     * @param id unique identifier for the registry
+     * @param type reflective type of values in the registry
+     * @param <T> type of elements in the registry
+     * @return the newly created ordered registry
+     */
     public static <T> Registry<T> createOrderedRegistry(String id, Type type) {
         return createRegistry(id, type, true);
     }
@@ -55,9 +64,9 @@ public class RegistryManager {
     /**
      * Creates a new registry with the specified ID and TypeToken.
      *
-     * @param id   the unique identifier for the registry
+     * @param id the unique identifier for the registry
      * @param type the TypeToken representing the type of elements in the registry
-     * @param <T>  the type of elements in the registry
+     * @param <T> the type of elements in the registry
      * @return a new Registry instance
      */
     public static <T> Registry<T> createRegistry(String id, TypeToken<T> type) {
@@ -67,6 +76,15 @@ public class RegistryManager {
         return createRegistry(id, type.getType());
     }
 
+    /**
+     * Creates and stores an insertion-ordered registry using a Gson type token.
+     *
+     * @param id unique identifier for the registry
+     * @param type token describing the registry value type
+     * @param <T> type of elements in the registry
+     * @return the newly created ordered registry
+     * @throws IllegalArgumentException if the type token is null or the identifier is blank
+     */
     public static <T> Registry<T> createOrderedRegistry(String id, TypeToken<T> type) {
         if (type == null)
             throw new IllegalArgumentException("TypeToken cannot be null");
@@ -77,7 +95,7 @@ public class RegistryManager {
     /**
      * Retrieves a registry by its ID.
      *
-     * @param id  the unique identifier for the registry
+     * @param id the unique identifier for the registry
      * @param <T> the type of elements in the registry
      * @return the Registry instance associated with the given ID
      * @throws IllegalArgumentException if no registry is found with the specified ID
@@ -104,7 +122,8 @@ public class RegistryManager {
     /**
      * Retrieves all registered registries.
      *
-     * @return an unmodifiable map of all registries, where the key is the registry ID and the value is the Registry instance
+     * @return an unmodifiable map of all registries, where the key is the registry ID and the value is the Registry
+     *         instance
      */
     public static Map<String, Registry<?>> getAllRegistries() {
         return Map.copyOf(REGISTRIES);
@@ -127,7 +146,7 @@ public class RegistryManager {
      * Retrieves a registry by its type.
      *
      * @param registryClass the class representing the type of elements in the registry
-     * @param <T>           the type of elements in the registry
+     * @param <T> the type of elements in the registry
      * @return the Registry instance associated with the given type
      * @throws IllegalArgumentException if no registry is found for the specified type
      */

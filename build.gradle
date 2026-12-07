@@ -3,51 +3,98 @@ import org.gradle.internal.os.OperatingSystem
 plugins {
     id 'java'
     id 'application'
+    id 'dev.railroadide.quality' version '1.1.4'
     id 'org.openjfx.javafxplugin' version '0.1.0'
-    id 'com.github.johnrengelman.shadow' version '8.1.1'
+    id 'com.gradleup.shadow' version '9.4.3'
     id 'org.beryx.runtime' version '2.0.0'
 }
 
+sourceSets {
+    cssValidation
+    cssValidationTest
+}
+
+apply from: 'gradle/css-validation.gradle'
+
 group 'dev.railroadide'
-version '0.0.3'
+version '0.1.0'
+
+def macOsBundleVersion = providers.provider {
+    def components = project.version.toString().split('\\.', -1)
+    if (components.length != 3 || !components.every { it ==~ /\d+/ }) {
+        throw new GradleException("Project version must use major.minor.patch format: ${project.version}")
+    }
+
+    "${components[0].toInteger() + 1}.${components[1]}.${components[2]}"
+}
 
 repositories {
     mavenLocal()
     mavenCentral()
     maven { url 'https://repo.gradle.org/gradle/libs-releases' }
-    maven { url 'https://github.com/javaterminal/terminalfx/raw/master/releases' }
-    maven { url 'https://packages.jetbrains.team/maven/p/ij/intellij-dependencies' }
+    maven {
+        url 'https://github.com/javaterminal/terminalfx/raw/master/releases'
+    }
+    maven {
+        url 'https://packages.jetbrains.team/maven/p/ij/intellij-dependencies'
+    }
     maven { url 'https://maven.railroadide.dev/releases' }
     maven { url 'https://jitpack.io' }
 }
 
 java {
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
 }
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+    options.release = 25
 }
+
+processResources {
+    inputs.property('applicationVersion', project.version)
+    filesMatching('railroad-version.properties') {
+        expand(applicationVersion: project.version)
+    }
+}
+
+def railroadJvmArgs = [
+    '-Djavafx.preloader=dev.railroadide.railroad.RailroadPreloader',
+    '-Dslf4j.internal.report.stream=stdout',
+    '--enable-native-access=javafx.graphics,javafx.web,javafx.media,ALL-UNNAMED',
+    // Symbol indexes hold many equal strings; G1 can share their backing arrays.
+    '-XX:+UseStringDeduplication',
+    // Lets G1 return unused heap to the OS while the IDE is idle.
+    '-XX:G1PeriodicGCInterval=60000',
+    '-XX:MinHeapFreeRatio=10',
+    '-XX:MaxHeapFreeRatio=30'
+]
 
 application {
     mainClass = 'dev.railroadide.railroad.RailroadLauncher'
-    applicationDefaultJvmArgs = [
-            '-Djavafx.preloader=dev.railroadide.railroad.RailroadPreloader',
-            '--add-exports=javafx.graphics/com.sun.javafx.iio=ALL-UNNAMED',
-            '--add-exports=javafx.graphics/com.sun.javafx.iio.common=ALL-UNNAMED'
-    ]
+    applicationDefaultJvmArgs = railroadJvmArgs
 }
 
 tasks.named("run") {
-    jvmArgs '-Djavafx.preloader=dev.railroadide.railroad.RailroadPreloader',
-            '--add-exports=javafx.graphics/com.sun.javafx.iio=ALL-UNNAMED',
-            '--add-exports=javafx.graphics/com.sun.javafx.iio.common=ALL-UNNAMED'
+    jvmArgs railroadJvmArgs
 }
 
 javafx {
-    version = '21'
-    modules = ['javafx.controls', 'javafx.swing', 'javafx.web', 'javafx.fxml', 'javafx.graphics', 'javafx.media']
+    version = '25'
+    configurations = [
+        'implementation',
+        'cssValidationImplementation'
+    ]
+    modules = [
+        'javafx.controls',
+        'javafx.swing',
+        'javafx.web',
+        'javafx.fxml',
+        'javafx.graphics',
+        'javafx.media'
+    ]
 }
 
 dependencies {
@@ -79,7 +126,9 @@ dependencies {
     implementation 'org.apache.commons:commons-text:1.14.0'
     implementation 'net.java.dev.jna:jna:5.18.1'
     implementation 'org.xerial:sqlite-jdbc:3.50.3.0'
-    implementation 'com.github.numind-tech:javafxsvg:ce188ef95d'
+    // JavaFX discovers SVG support through the standard Image I/O service provider.
+    runtimeOnly 'com.twelvemonkeys.imageio:imageio-batik:3.15.0'
+    implementation 'org.apache.xmlgraphics:batik-transcoder:1.19'
     implementation 'io.github.raghul-tech:javafx-markdown-preview-all:1.0.3'
     implementation 'org.joml:joml:1.10.8'
     implementation 'com.google.guava:guava:33.5.0-jre'
@@ -98,7 +147,7 @@ dependencies {
         exclude group: 'net.java.dev.jna', module: 'jna'
     }
 
-    implementation 'dev.railroadide:RailroadGradlePlugin:1.0.1'
+    implementation 'dev.railroadide:RailroadGradlePlugin:1.0.4'
     implementation 'dev.railroadide:RailroadLogger:1.0.4'
 
     annotationProcessor 'org.projectlombok:lombok:1.18.42'
@@ -106,18 +155,33 @@ dependencies {
 
     testImplementation 'org.junit.jupiter:junit-jupiter-api:6.0.0'
     testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:6.0.0'
+    testRuntimeOnly 'org.projectlombok:lombok:1.18.42'
 }
 
 test {
+    systemProperty 'railroad.test.gradleHome', gradle.gradleHomeDir.absolutePath
     useJUnitPlatform()
+}
+
+apply from: 'gradle/sst-self-analysis.gradle'
+apply from: 'gradle/sst-javac.gradle'
+
+railroadQuality {
+    formatAll = false
+}
+
+spotless {
+    java {
+        lineEndings 'UNIX'
+    }
 }
 
 jar {
     manifest {
         attributes(
-                'Implementation-Title': 'Railroad',
-                'Implementation-Version': version,
-                'Main-Class': 'dev.railroadide.railroad.RailroadLauncher'
+        'Implementation-Title': 'Railroad',
+        'Implementation-Version': version,
+        'Main-Class': 'dev.railroadide.railroad.RailroadLauncher'
         )
     }
 }
@@ -127,9 +191,9 @@ shadowJar {
     mergeServiceFiles()
     manifest {
         attributes(
-                'Implementation-Title': 'Railroad',
-                'Implementation-Version': version,
-                'Main-Class': 'dev.railroadide.railroad.RailroadLauncher'
+        'Implementation-Title': 'Railroad',
+        'Implementation-Version': version,
+        'Main-Class': 'dev.railroadide.railroad.RailroadLauncher'
         )
     }
 }
@@ -140,11 +204,7 @@ runtime {
     modules = ['ALL-MODULE-PATH']
 
     launcher {
-        jvmArgs = [
-                '-Djavafx.preloader=dev.railroadide.railroad.RailroadPreloader',
-                '--add-exports=javafx.graphics/com.sun.javafx.iio=ALL-UNNAMED',
-                '--add-exports=javafx.graphics/com.sun.javafx.iio.common=ALL-UNNAMED'
-        ]
+        jvmArgs = railroadJvmArgs
     }
 
     jpackage {
@@ -153,35 +213,64 @@ runtime {
         description = 'Railroad IDE - A Modern Java IDE for Minecraft Modding'
 
         def currentOs = OperatingSystem.current()
-        if (!currentOs.macOsX)
-            appVersion = project.version.toString()
+        appVersion = project.version.toString()
 
         def imgType = currentOs.windows ? 'ico' : currentOs.macOsX ? 'icns' : 'png'
         def iconPath = file("src/main/resources/assets/railroad/images/logo.$imgType").absolutePath
         imageOptions += ['--icon', iconPath]
         installerOptions += ['--vendor', 'Railroad Team']
-        installerOptions += ['--copyright', 'GNU General Public License v3.0']
-        installerOptions += ['--about-url', 'https://railroadide.dev']
+        installerOptions += [
+            '--copyright',
+            'GNU General Public License v3.0'
+        ]
+        installerOptions += [
+            '--about-url',
+            'https://railroadide.dev'
+        ]
 
         if (currentOs.windows) {
-            installerOptions += ['--win-per-user-install', '--win-dir-chooser', '--win-menu', '--win-shortcut-prompt']
-            installerOptions += ['--win-upgrade-uuid', '46af0894-7027-40b2-8772-40d5e3052c7e']
-            installerOptions += ['--win-help-url', 'https://discord.turtywurty.dev/']
+            installerOptions += [
+                '--win-per-user-install',
+                '--win-dir-chooser',
+                '--win-menu',
+                '--win-shortcut-prompt'
+            ]
+            installerOptions += [
+                '--win-upgrade-uuid',
+                '46af0894-7027-40b2-8772-40d5e3052c7e'
+            ]
+            installerOptions += [
+                '--win-help-url',
+                'https://discord.turtywurty.dev/'
+            ]
             installerOptions += ['--type', 'msi']
         } else if (currentOs.linux) {
-            installerOptions += ['--linux-package-name', 'railroad']
+            installerOptions += [
+                '--linux-package-name',
+                'railroad'
+            ]
             installerOptions += ['--linux-shortcut']
             installerOptions += ['--type', 'deb']
         } else if (currentOs.macOsX) {
-            installerOptions += ['--mac-package-name', 'railroad']
+            installerOptions += [
+                '--mac-package-name',
+                'railroad'
+            ]
             installerOptions += ['--type', 'dmg']
-            appVersion = '1.0.3'
+            // Apple bundle versions require a major version greater than zero.
+            appVersion = macOsBundleVersion.get()
         }
     }
 }
 
 // Ensure the packaging tasks use the shaded jar
-['jre', 'runtime', 'createRuntimeImage', 'runtimeZip', 'jpackage'].each { taskName ->
+[
+    'jre',
+    'runtime',
+    'createRuntimeImage',
+    'runtimeZip',
+    'jpackage'
+].each { taskName ->
     tasks.matching { it.name == taskName }.configureEach {
         dependsOn tasks.named('shadowJar')
     }

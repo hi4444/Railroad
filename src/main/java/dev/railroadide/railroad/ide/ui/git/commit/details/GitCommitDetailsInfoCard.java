@@ -14,7 +14,17 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Displays commit parents, committer information, and associated references.
+ */
 public class GitCommitDetailsInfoCard extends RRVBox {
+    /**
+     * Creates parent, committer, and reference rows for a commit.
+     *
+     * @param commit commit to display or act on
+     * @param headCommitHash hash of the current HEAD commit
+     * @param tagsByCommit tag names indexed by commit hash
+     */
     public GitCommitDetailsInfoCard(GitCommit commit, String headCommitHash, Map<String, List<String>> tagsByCommit) {
         super(5);
         getStyleClass().addAll("git-commit-details-info-vbox", "git-commit-details-info-card");
@@ -35,9 +45,10 @@ public class GitCommitDetailsInfoCard extends RRVBox {
 
         var parentHashesFlow = new RRFlowPane(4, 4);
         parentHashesFlow.getStyleClass().add("git-commit-details-parent-hashes-flow");
-        for (var parentHash : commit.parentHashes()) {
+        for (String parentHash : commit.parentHashes()) {
             parentHashesFlow.getChildren().add(createChip(parentHash, "git-commit-details-parent-hash"));
         }
+
         parentsHbox.getChildren().add(parentHashesFlow);
         HBox.setHgrow(parentHashesFlow, Priority.ALWAYS);
 
@@ -55,7 +66,8 @@ public class GitCommitDetailsInfoCard extends RRVBox {
         var committerFlow = new RRFlowPane(4, 4);
         committerFlow.getStyleClass().add("git-commit-details-committer-flow");
         committerFlow.getChildren().add(createChip(commit.committerName(), "git-commit-details-committer-name"));
-        committerFlow.getChildren().add(createChip("<" + commit.committerEmail() + ">", "git-commit-details-committer-email"));
+        committerFlow.getChildren()
+            .add(createChip("<" + commit.committerEmail() + ">", "git-commit-details-committer-email"));
         committerHbox.getChildren().add(committerFlow);
         HBox.setHgrow(committerFlow, Priority.ALWAYS);
 
@@ -88,7 +100,7 @@ public class GitCommitDetailsInfoCard extends RRVBox {
     }
 
     private RRHBox createChip(String text, String styleClass) {
-        var valueText = (text == null || text.isBlank())
+        Text valueText = (text == null || text.isBlank())
             ? new LocalizedText("railroad.git.commit.details.unknown")
             : new Text(text);
         valueText.getStyleClass().add(styleClass);

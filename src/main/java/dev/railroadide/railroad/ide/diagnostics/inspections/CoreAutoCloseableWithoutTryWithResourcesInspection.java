@@ -1,5 +1,8 @@
 package dev.railroadide.railroad.ide.diagnostics.inspections;
 
+import dev.railroadide.railroad.ide.sst.java.api.JavaSymbolKind;
+
+import dev.railroadide.railroad.ide.sst.java.api.JavaTypes;
 import dev.railroadide.railroad.ide.diagnostics.RegisteredInspection;
 import dev.railroadide.railroad.ide.diagnostics.rules.java.JavaSemanticRules;
 import dev.railroadide.railroad.ide.sst.impl.java.JavaSyntaxKinds;
@@ -15,8 +18,14 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+/**
+ * Provides built-in Java inspections for {@link JavaSemanticRules#AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES}.
+ */
 @RegisteredInspection
 public class CoreAutoCloseableWithoutTryWithResourcesInspection implements JavaInspectionRuleProvider {
+    /**
+     * Stable identifier used to register this inspection provider.
+     */
     public static final String ID = "railroad:core-auto-closeable-without-try-with-resources";
 
     @Override
@@ -32,15 +41,17 @@ public class CoreAutoCloseableWithoutTryWithResourcesInspection implements JavaI
                 JavaSemanticRules.AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES.defaultSeverity(),
                 JavaSemanticRules.AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES.messageTemplate(),
                 Set.of("core", "resource-management"),
-                CoreAutoCloseableWithoutTryWithResourcesInspection::reportAutoCloseableWithoutTryWithResources
-            )
-        );
+                CoreAutoCloseableWithoutTryWithResourcesInspection::reportAutoCloseableWithoutTryWithResources));
     }
 
-    private static void reportAutoCloseableWithoutTryWithResources(JavaRuleContext context, JavaInspectionRuleReporter reporter) {
+    private static void reportAutoCloseableWithoutTryWithResources(
+        JavaRuleContext context,
+        JavaInspectionRuleReporter reporter
+    ) {
         for (SyntaxNode declarator : context.nodesOfKind(JavaSyntaxKinds.VARIABLE_DECLARATOR.id())) {
             SyntaxNode declaration = declarator.parent().orElse(null);
-            if (declaration == null || !Objects.equals(declaration.kind().id(), JavaSyntaxKinds.LOCAL_VARIABLE_DECLARATION_STATEMENT.id()))
+            if (declaration == null
+                || !Objects.equals(declaration.kind().id(), JavaSyntaxKinds.LOCAL_VARIABLE_DECLARATION_STATEMENT.id()))
                 continue;
 
             if (isManagedByTryWithResources(declaration))
@@ -73,7 +84,11 @@ public class CoreAutoCloseableWithoutTryWithResourcesInspection implements JavaI
         return false;
     }
 
-    private static String autoCloseableQualifiedTypeName(JavaRuleContext context, SyntaxNode declarator, SyntaxNode initializer) {
+    private static String autoCloseableQualifiedTypeName(
+        JavaRuleContext context,
+        SyntaxNode declarator,
+        SyntaxNode initializer
+    ) {
         SyntaxNode declaration = declarator.parent().orElse(null);
         if (declaration != null) {
             SyntaxNode typeRef = context.directChild(declaration, JavaSyntaxKinds.TYPE_REFERENCE.id());
@@ -88,8 +103,8 @@ public class CoreAutoCloseableWithoutTryWithResourcesInspection implements JavaI
         if (fromInitializer != null)
             return fromInitializer;
 
-        Type inferredType = context.inferredType(initializer).orElse(new Type.UnknownType("<unknown>"));
-        if (inferredType.kind() == Type.Kind.UNKNOWN)
+        Type inferredType = context.inferredType(initializer).orElse(new JavaTypes.UnknownType("<unknown>"));
+        if (inferredType.kind() == JavaTypes.Kind.UNKNOWN)
             return null;
 
         return context.resolveQualifiedTypeName(inferredType.displayName());
@@ -106,9 +121,10 @@ public class CoreAutoCloseableWithoutTryWithResourcesInspection implements JavaI
             return null;
 
         return switch (symbol.kind()) {
-            case CLASS, INTERFACE, ENUM, ANNOTATION, RECORD -> symbol.qualifiedName().orElse(null);
-            case CONSTRUCTOR -> context.ownerQualifiedName(symbol).orElse(null);
-            case METHOD -> {
+            case JavaSymbolKind.CLASS, JavaSymbolKind.INTERFACE, JavaSymbolKind.ENUM, JavaSymbolKind.ANNOTATION,
+                JavaSymbolKind.RECORD -> symbol.qualifiedName().orElse(null);
+            case JavaSymbolKind.CONSTRUCTOR -> context.ownerQualifiedName(symbol).orElse(null);
+            case JavaSymbolKind.METHOD -> {
                 SyntaxNode declaration = symbol.declaration().orElse(null);
                 if (declaration == null)
                     yield null;
@@ -116,6 +132,7 @@ public class CoreAutoCloseableWithoutTryWithResourcesInspection implements JavaI
                 SyntaxNode returnTypeRef = context.directChild(declaration, JavaSyntaxKinds.TYPE_REFERENCE.id());
                 yield returnTypeRef == null ? null : context.resolveQualifiedTypeName(returnTypeRef);
             }
+
             default -> null;
         };
     }
@@ -133,8 +150,10 @@ public class CoreAutoCloseableWithoutTryWithResourcesInspection implements JavaI
             if (methodName == null)
                 return false;
 
-            // This is a very rough heuristic and can easily produce false positives and false negatives, but it's better than nothing
-            return methodName.toLowerCase().contains("open") || methodName.toLowerCase().contains("create") || methodName.toLowerCase().contains("new") || methodName.toLowerCase().contains("get");
+            // This is a very rough heuristic and can easily produce false positives and false negatives, but it's
+            // better than nothing
+            return methodName.toLowerCase().contains("open") || methodName.toLowerCase().contains("create")
+                || methodName.toLowerCase().contains("new") || methodName.toLowerCase().contains("get");
         }
 
         if (Objects.equals(expression.kind().id(), JavaSyntaxKinds.METHOD_REFERENCE_EXPRESSION.id()) ||

@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import dev.railroadide.railroad.Railroad;
 import dev.railroadide.railroad.config.ConfigHandler;
 import dev.railroadide.railroad.ide.diagnostics.JavaInspectionRegistries;
+import dev.railroadide.railroad.ide.language.LanguageSupportRegistry;
 import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.plugin.defaults.DefaultPluginContext;
 import dev.railroadide.railroad.plugin.spi.Plugin;
@@ -27,6 +28,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.ServiceLoader;
+import java.util.ServiceConfigurationError;
+import java.util.Set;
 
 /**
  * PluginManager is responsible for loading, enabling, and disabling plugins in the Railroad application.
@@ -187,7 +190,7 @@ public class PluginManager {
         Path pluginPath = loadResult.pluginPath();
         PluginClassLoader classLoader = null;
         Plugin plugin = null;
-        DefaultPluginContext context = new DefaultPluginContext(descriptor, Railroad.EVENT_BUS);
+        var context = new DefaultPluginContext(descriptor, Railroad.EVENT_BUS);
         boolean pluginEnabled = false;
         List<String> registeredProviderIds = List.of();
 
@@ -195,25 +198,33 @@ public class PluginManager {
             classLoader = new PluginClassLoader(pluginPath, descriptor.getDependencies());
             Class<?> pluginClass = classLoader.loadClass(descriptor.getMainClass());
             if (!Plugin.class.isAssignableFrom(pluginClass))
-                throw new IllegalArgumentException("Main class does not implement Plugin interface: " + descriptor.getMainClass());
+                throw new IllegalArgumentException(
+                    "Main class does not implement Plugin interface: " + descriptor.getMainClass());
 
             plugin = (Plugin) pluginClass.getDeclaredConstructor().newInstance();
             plugin.onEnable(context);
             pluginEnabled = true;
 
-            registeredProviderIds = registerJavaInspectionRuleProviders(descriptor, loadJavaInspectionRuleProviders(classLoader));
+            registeredProviderIds = registerJavaInspectionRuleProviders(descriptor,
+                loadJavaInspectionRuleProviders(classLoader));
+            LanguageSupportRegistry.runtime().discover(descriptor.getId(), classLoader);
 
             loadResult.setPlugin(plugin, classLoader);
             loadResult.setJavaInspectionRuleProviderRegistrationIds(registeredProviderIds);
             Plugin enabledPlugin = plugin;
-            ShutdownHooks.addHook(() -> {
+            loadResult.setShutdownRegistration(ShutdownHooks.registerHook(() -> {
                 try {
                     enabledPlugin.onDisable(context);
-                    unloadPluginRuntime(loadResult);
                 } catch (Exception exception) {
                     Railroad.LOGGER.error("Error during plugin {} shutdown cleanup", descriptor.getName(), exception);
+                } finally {
+                    try {
+                        unloadPluginRuntime(loadResult);
+                    } catch (Exception exception) {
+                        Railroad.LOGGER.error("Error disposing plugin {}", descriptor.getName(), exception);
+                    }
                 }
-            });
+            }));
 
             Map<String, Boolean> enabledPluginsById = ConfigHandler.getConfig().getEnabledPlugins();
             enabledPluginsById.put(descriptor.getId(), true);
@@ -223,16 +234,29 @@ public class PluginManager {
             L18n.onPluginEnabled(descriptor);
 
             Railroad.LOGGER.info("Enabled plugin: {}", descriptor.getName());
-        } catch (Exception exception) {
-            unregisterJavaInspectionRuleProviders(registeredProviderIds);
+        } catch (Exception | LinkageError | ServiceConfigurationError exception) {
+            var failure = new RuntimeException("Failed to instantiate plugin: " + descriptor.getName(), exception);
+            try {
+                LanguageSupportRegistry.runtime().unregisterOwner(descriptor.getId());
+            } catch (RuntimeException cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+
+            try {
+                unregisterJavaInspectionRuleProviders(registeredProviderIds);
+            } catch (RuntimeException cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+
+            loadResult.clearShutdownRegistration();
             loadResult.clearJavaInspectionRuleProviderRegistrationIds();
             loadResult.setPlugin(null, null);
 
             if (pluginEnabled && plugin != null) {
                 try {
                     plugin.onDisable(context);
-                } catch (Exception disableException) {
-                    exception.addSuppressed(disableException);
+                } catch (Exception | LinkageError disableException) {
+                    failure.addSuppressed(disableException);
                 }
             }
 
@@ -240,11 +264,11 @@ public class PluginManager {
                 try {
                     classLoader.close();
                 } catch (Exception closeException) {
-                    exception.addSuppressed(closeException);
+                    failure.addSuppressed(closeException);
                 }
             }
 
-            throw new RuntimeException("Failed to instantiate plugin: " + descriptor.getName(), exception);
+            throw failure;
         }
     }
 
@@ -269,28 +293,7 @@ public class PluginManager {
             return;
         }
 
-        RuntimeException failure = null;
-        Plugin plugin = loadResult.pluginInstance();
-        if (plugin != null) {
-            try {
-                var context = new DefaultPluginContext(descriptor, Railroad.EVENT_BUS);
-                plugin.onDisable(context);
-            } catch (Exception exception) {
-                failure = new RuntimeException("Plugin onDisable failed: " + descriptor.getName(), exception);
-            }
-        } else {
-            Railroad.LOGGER.warn("Plugin instance for {} is null, skipping onDisable", descriptor.getName());
-        }
-
-        try {
-            unloadPluginRuntime(loadResult);
-        } catch (Exception exception) {
-            if (failure == null) {
-                failure = new RuntimeException("Failed to clean up plugin: " + descriptor.getName(), exception);
-            } else {
-                failure.addSuppressed(exception);
-            }
-        }
+        RuntimeException failure = disablePluginRuntime(loadResult);
 
         Map<String, Boolean> enabledPluginsById = ConfigHandler.getConfig().getEnabledPlugins();
         enabledPluginsById.put(descriptor.getId(), false);
@@ -331,10 +334,9 @@ public class PluginManager {
             throw new IllegalArgumentException("PluginDescriptor cannot be null");
 
         return LOADED_PLUGINS.stream()
-            .anyMatch(result ->
-                result.descriptor().equals(descriptor) &&
-                    result.pluginInstance() != null &&
-                    result.classLoader() != null);
+            .anyMatch(result -> result.descriptor().equals(descriptor) &&
+                result.pluginInstance() != null &&
+                result.classLoader() != null);
     }
 
     /**
@@ -441,7 +443,7 @@ public class PluginManager {
      * Loads a resource from the specified plugin's class loader.
      * The resource path should be relative to the plugin's root.
      *
-     * @param descriptor   The PluginDescriptor of the plugin from which to load the resource.
+     * @param descriptor The PluginDescriptor of the plugin from which to load the resource.
      * @param resourcePath The path to the resource within the plugin.
      * @return An InputStream for the resource, or null if the resource is not found.
      * @throws IllegalArgumentException if the plugin or resource path is null or empty.
@@ -451,7 +453,8 @@ public class PluginManager {
             throw new IllegalArgumentException("Plugin and resource path cannot be null or empty");
 
         if (!PluginManager.isPluginEnabled(descriptor)) {
-            Railroad.LOGGER.warn("Plugin {} is not enabled, cannot load resource: {}", descriptor.getName(), resourcePath);
+            Railroad.LOGGER.warn("Plugin {} is not enabled, cannot load resource: {}", descriptor.getName(),
+                resourcePath);
             return null;
         }
 
@@ -467,6 +470,15 @@ public class PluginManager {
         return classLoader.getResourceAsStream("assets/" + descriptor.getId() + "/" + resourcePath);
     }
 
+    /**
+     * Opens matching resources from enabled plugins with available class loaders.
+     * Paths are resolved under each plugin's {@code assets/<plugin-id>/} directory.
+     * The caller is responsible for closing the returned streams.
+     *
+     * @param resourcePath resource path relative to each plugin's asset directory
+     * @return streams for resources found, or an empty list if none match
+     * @throws IllegalArgumentException if the path is null or empty
+     */
     public static List<InputStream> loadResourcesFromAllPlugins(String resourcePath) {
         if (resourcePath == null || resourcePath.isEmpty())
             throw new IllegalArgumentException("Resource path cannot be null or empty");
@@ -479,7 +491,8 @@ public class PluginManager {
 
             PluginClassLoader classLoader = loadResult.classLoader();
             if (classLoader != null) {
-                InputStream resourceStream = classLoader.getResourceAsStream("assets/" + descriptor.getId() + "/" + resourcePath);
+                InputStream resourceStream = classLoader
+                    .getResourceAsStream("assets/" + descriptor.getId() + "/" + resourcePath);
                 if (resourceStream != null) {
                     resources.add(resourceStream);
                 }
@@ -489,29 +502,50 @@ public class PluginManager {
         return resources;
     }
 
-    static List<JavaInspectionRuleProvider> loadJavaInspectionRuleProviders(ClassLoader classLoader) {
+    /**
+     * Discovers Java inspection rule providers through {@link ServiceLoader}.
+     * Only providers defined by the supplied loader are included; parent-loader providers are excluded.
+     *
+     * @param classLoader plugin class loader to search
+     * @return an immutable list of discovered providers
+     * @throws NullPointerException if the class loader is null
+     */
+    public static List<JavaInspectionRuleProvider> loadJavaInspectionRuleProviders(ClassLoader classLoader) {
         Objects.requireNonNull(classLoader, "classLoader");
 
         List<JavaInspectionRuleProvider> providers = new ArrayList<>();
         for (JavaInspectionRuleProvider provider : ServiceLoader.load(JavaInspectionRuleProvider.class, classLoader)) {
             if (provider == null)
                 continue;
+
             if (provider.getClass().getClassLoader() != classLoader)
                 continue;
+
             providers.add(provider);
         }
+
         return List.copyOf(providers);
     }
 
-    static List<String> registerJavaInspectionRuleProviders(
-            PluginDescriptor descriptor,
-            List<JavaInspectionRuleProvider> providers
+    /**
+     * Registers a plugin's Java inspection rule providers using plugin-qualified IDs.
+     * Null providers are skipped. If registration fails, IDs tracked by this call are unregistered.
+     *
+     * @param descriptor metadata identifying the contributing plugin
+     * @param providers providers to register, or {@code null} for none
+     * @return an immutable list of registration IDs for later cleanup
+     * @throws NullPointerException if the descriptor or a required ID is null
+     * @throws IllegalArgumentException if an ID is blank or providers have duplicate registration IDs
+     */
+    public static List<String> registerJavaInspectionRuleProviders(
+        PluginDescriptor descriptor,
+        List<JavaInspectionRuleProvider> providers
     ) {
         Objects.requireNonNull(descriptor, "descriptor");
         if (providers == null || providers.isEmpty())
             return List.of();
 
-        LinkedHashSet<String> registrationIds = new LinkedHashSet<>();
+        Set<String> registrationIds = new LinkedHashSet<>();
         try {
             for (JavaInspectionRuleProvider provider : providers) {
                 if (provider == null)
@@ -519,10 +553,12 @@ public class PluginManager {
 
                 String registrationId = javaInspectionRuleProviderRegistrationId(descriptor, provider);
                 if (!registrationIds.add(registrationId))
-                    throw new IllegalArgumentException("Duplicate Java inspection rule provider registration id: " + registrationId);
+                    throw new IllegalArgumentException(
+                        "Duplicate Java inspection rule provider registration id: " + registrationId);
 
                 JavaInspectionRegistries.registerRuleProvider(registrationId, provider);
             }
+
             return List.copyOf(registrationIds);
         } catch (Exception exception) {
             unregisterJavaInspectionRuleProviders(List.copyOf(registrationIds));
@@ -530,15 +566,30 @@ public class PluginManager {
         }
     }
 
-    static void unregisterJavaInspectionRuleProviders(PluginLoadResult loadResult) {
+    /**
+     * Unregisters the inspection providers tracked by a plugin and clears its registration IDs.
+     *
+     * @param loadResult plugin load result containing the registrations to remove
+     * @throws NullPointerException if the load result is null
+     */
+    public static void unregisterJavaInspectionRuleProviders(PluginLoadResult loadResult) {
         Objects.requireNonNull(loadResult, "loadResult");
         unregisterJavaInspectionRuleProviders(loadResult.javaInspectionRuleProviderRegistrationIds());
         loadResult.clearJavaInspectionRuleProviderRegistrationIds();
     }
 
-    static String javaInspectionRuleProviderRegistrationId(
-            PluginDescriptor descriptor,
-            JavaInspectionRuleProvider provider
+    /**
+     * Builds a registry ID in the form {@code pluginId:providerId}.
+     *
+     * @param descriptor metadata containing the plugin ID
+     * @param provider inspection provider containing the provider ID
+     * @return the plugin-qualified provider ID
+     * @throws NullPointerException if either argument or its ID is null
+     * @throws IllegalArgumentException if either ID is blank
+     */
+    public static String javaInspectionRuleProviderRegistrationId(
+        PluginDescriptor descriptor,
+        JavaInspectionRuleProvider provider
     ) {
         Objects.requireNonNull(descriptor, "descriptor");
         Objects.requireNonNull(provider, "provider");
@@ -547,6 +598,7 @@ public class PluginManager {
         String providerId = Objects.requireNonNull(provider.id(), "provider.id");
         if (pluginId.isBlank())
             throw new IllegalArgumentException("Plugin descriptor id cannot be blank");
+
         if (providerId.isBlank())
             throw new IllegalArgumentException("Java inspection rule provider id cannot be blank");
 
@@ -560,17 +612,75 @@ public class PluginManager {
         for (String registrationId : registrationIds) {
             if (registrationId == null || registrationId.isBlank())
                 continue;
-            if (JavaInspectionRegistries.containsRuleProvider(registrationId))
+
+            if (JavaInspectionRegistries.containsRuleProvider(registrationId)) {
                 JavaInspectionRegistries.unregisterRuleProvider(registrationId);
+            }
         }
     }
 
+    private static RuntimeException disablePluginRuntime(PluginLoadResult loadResult) {
+        PluginDescriptor descriptor = loadResult.descriptor();
+        RuntimeException failure = null;
+        Plugin plugin = loadResult.pluginInstance();
+        if (plugin != null) {
+            try {
+                var context = new DefaultPluginContext(descriptor, Railroad.EVENT_BUS);
+                plugin.onDisable(context);
+            } catch (Exception | LinkageError exception) {
+                failure = new RuntimeException("Plugin onDisable failed: " + descriptor.getName(), exception);
+            }
+        } else {
+            Railroad.LOGGER.warn("Plugin instance for {} is null, skipping onDisable", descriptor.getName());
+        }
+
+        try {
+            unloadPluginRuntime(loadResult);
+        } catch (Exception exception) {
+            if (failure == null) {
+                failure = new RuntimeException("Failed to clean up plugin: " + descriptor.getName(), exception);
+            } else {
+                failure.addSuppressed(exception);
+            }
+        }
+
+        return failure;
+    }
+
     private static void unloadPluginRuntime(PluginLoadResult loadResult) throws IOException {
-        unregisterJavaInspectionRuleProviders(loadResult);
+        loadResult.clearShutdownRegistration();
+        IOException failure = null;
+        try {
+            LanguageSupportRegistry.runtime().unregisterOwner(loadResult.descriptor().getId());
+        } catch (RuntimeException exception) {
+            failure = new IOException("Unable to dispose language providers", exception);
+        }
+
+        try {
+            unregisterJavaInspectionRuleProviders(loadResult);
+        } catch (RuntimeException exception) {
+            if (failure == null) {
+                failure = new IOException("Unable to unregister inspection providers", exception);
+            } else {
+                failure.addSuppressed(exception);
+            }
+        }
 
         PluginClassLoader classLoader = loadResult.classLoader();
         loadResult.setPlugin(null, null);
-        if (classLoader != null)
-            classLoader.close();
+        if (classLoader != null) {
+            try {
+                classLoader.close();
+            } catch (IOException exception) {
+                if (failure == null) {
+                    failure = exception;
+                } else {
+                    failure.addSuppressed(exception);
+                }
+            }
+        }
+
+        if (failure != null)
+            throw failure;
     }
 }

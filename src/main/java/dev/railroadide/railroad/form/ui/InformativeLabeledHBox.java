@@ -40,9 +40,11 @@ public abstract class InformativeLabeledHBox<T extends Node> extends RRVBox {
      *
      * @param labelKey The key of the label.
      * @param required Whether the component is required.
+     * @param params Parameters used to construct the primary component.
      */
     public InformativeLabeledHBox(String labelKey, boolean required, Map<String, Object> params) {
-        super(5);
+        super(8);
+        getStyleClass().add("form-field-group");
 
         this.labeledHBox = new LabeledHBox<>(labelKey, required, params) {
             @Override
@@ -59,12 +61,17 @@ public abstract class InformativeLabeledHBox<T extends Node> extends RRVBox {
      *
      * @param informativeText The text of the information label.
      * @param informationType The type of the information label.
-     * @param bindTo          The property to bind the information label to.
-     * @param args            The arguments to format the text with.
+     * @param bindTo The property to bind the information label to.
+     * @param args The arguments to format the text with.
      * @see String#format(String, Object...)
      * @see InformationType
      */
-    public void addInformationLabel(@NotNull String informativeText, @NotNull InformationType informationType, @Nullable StringProperty bindTo, Object... args) {
+    public void addInformationLabel(
+        @NotNull String informativeText,
+        @NotNull InformationType informationType,
+        @Nullable StringProperty bindTo,
+        Object... args
+    ) {
         addInformationLabel(informativeText, t -> TRUE_BINDING, informationType, bindTo, args);
     }
 
@@ -73,11 +80,15 @@ public abstract class InformativeLabeledHBox<T extends Node> extends RRVBox {
      *
      * @param informativeText The text of the information label.
      * @param informationType The type of the information label.
-     * @param args            The arguments to format the text with.
+     * @param args The arguments to format the text with.
      * @see String#format(String, Object...)
      * @see InformationType
      */
-    public void addInformationLabel(@NotNull String informativeText, @NotNull InformationType informationType, Object... args) {
+    public void addInformationLabel(
+        @NotNull String informativeText,
+        @NotNull InformationType informationType,
+        Object... args
+    ) {
         addInformationLabel(informativeText, informationType, null, args);
     }
 
@@ -85,7 +96,7 @@ public abstract class InformativeLabeledHBox<T extends Node> extends RRVBox {
      * Adds an information label to the {@link InformativeLabeledHBox}.
      *
      * @param informativeText The text of the information label.
-     * @param args            The arguments to format the text with.
+     * @param args The arguments to format the text with.
      * @see String#format(String, Object...)
      * @see InformationType
      */
@@ -97,8 +108,8 @@ public abstract class InformativeLabeledHBox<T extends Node> extends RRVBox {
      * Adds an information label to the {@link InformativeLabeledHBox}.
      *
      * @param informativeText The text of the information label.
-     * @param bindTo          The property to bind the information label to.
-     * @param args            The arguments to format the text with.
+     * @param bindTo The property to bind the information label to.
+     * @param args The arguments to format the text with.
      * @see String#format(String, Object...)
      * @see InformationType
      */
@@ -109,31 +120,43 @@ public abstract class InformativeLabeledHBox<T extends Node> extends RRVBox {
     /**
      * Adds an information label to the {@link InformativeLabeledHBox}.
      *
-     * @param informativeText               The text of the information label.
+     * @param informativeText The text of the information label.
      * @param informativeTextVisibleBinding The binding that determines whether the information label should be visible.
-     * @param informationType               The type of the information label.
-     * @param args                          The arguments to format the text with.
+     * @param informationType The type of the information label.
+     * @param args The arguments to format the text with.
      * @see String#format(String, Object...)
      * @see InformationType
      */
-    public void addInformationLabel(@NotNull String informativeText, @NotNull Function<T, BooleanBinding> informativeTextVisibleBinding, @NotNull InformationType informationType, Object... args) {
+    public void addInformationLabel(
+        @NotNull String informativeText,
+        @NotNull Function<T, BooleanBinding> informativeTextVisibleBinding,
+        @NotNull InformationType informationType,
+        Object... args
+    ) {
         addInformationLabel(informativeText, informativeTextVisibleBinding, informationType, null, args);
     }
 
     /**
      * Adds an information label to the {@link InformativeLabeledHBox}.
      *
-     * @param informativeText               The text of the information label.
+     * @param informativeText The text of the information label.
      * @param informativeTextVisibleBinding The binding that determines whether the information label should be visible.
-     * @param informationType               The type of the information label.
-     * @param bindTo                        The property to bind the information label to.
-     * @param args                          The arguments to format the text with.
+     * @param informationType The type of the information label.
+     * @param bindTo The property to bind the information label to.
+     * @param args The arguments to format the text with.
      * @see String#format(String, Object...)
      * @see InformationType
      */
-    public void addInformationLabel(@NotNull String informativeText, @NotNull Function<T, BooleanBinding> informativeTextVisibleBinding, @NotNull InformationType informationType, @Nullable StringProperty bindTo, Object... args) {
+    public void addInformationLabel(
+        @NotNull String informativeText,
+        @NotNull Function<T, BooleanBinding> informativeTextVisibleBinding,
+        @NotNull InformationType informationType,
+        @Nullable StringProperty bindTo,
+        Object... args
+    ) {
         var informationLabel = new InformationLabel(informativeText, informationType, args);
         informationLabel.visibleProperty().bind(informativeTextVisibleBinding.apply(labeledHBox.getPrimaryComponent()));
+        informationLabel.managedProperty().bind(informationLabel.visibleProperty());
         informationLabels.add(informationLabel);
         getChildren().add(informationLabel);
 
@@ -144,6 +167,7 @@ public abstract class InformativeLabeledHBox<T extends Node> extends RRVBox {
                 if (newArgs.length > 0) {
                     newArgs[0] = newVal;
                 }
+
                 informationLabel.setKey(informativeText, newArgs);
             });
         }
@@ -170,9 +194,21 @@ public abstract class InformativeLabeledHBox<T extends Node> extends RRVBox {
      * The type of the information label.
      */
     public enum InformationType {
+        /**
+         * General informational message.
+         */
         INFO,
+        /**
+         * Informational note or hint.
+         */
         NOTE,
+        /**
+         * Warning that does not make the value invalid.
+         */
         WARNING,
+        /**
+         * Error indicating that the value is invalid.
+         */
         ERROR
     }
 
@@ -186,33 +222,37 @@ public abstract class InformativeLabeledHBox<T extends Node> extends RRVBox {
         /**
          * Creates a new {@link InformationLabel} with the given key, type, and arguments.
          *
-         * @param key             The key of the label.
+         * @param key The key of the label.
          * @param informationType The type of the information label.
-         * @param args            The arguments to format the text with.
+         * @param args The arguments to format the text with.
          * @see String#format(String, Object...)
          * @see InformationType
          */
         public InformationLabel(String key, InformationType informationType, Object... args) {
             super(key, args);
             this.informationType = informationType;
+            setWrapText(true);
 
             switch (informationType) {
                 case ERROR -> {
                     getStyleClass().addAll("field-error", "rr-info-label", "information-label-bold");
                 }
+
                 case WARNING -> {
                     getStyleClass().addAll("field-warning", "rr-info-label");
                 }
+
                 case NOTE -> {
                     getStyleClass().addAll("field-info", "rr-info-label");
                     setTextFill(Color.SLATEGRAY);
                 }
+
                 case INFO -> {
                     getStyleClass().addAll("field-info", "rr-info-label");
                 }
             }
 
-            var fontIcon = createFontIcon(informationType);
+            FontIcon fontIcon = createFontIcon(informationType);
             setGraphic(fontIcon);
         }
     }

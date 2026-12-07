@@ -12,8 +12,14 @@ import dev.railroadide.railroad.plugin.spi.inspection.JavaRuleContext;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * Provides built-in Java inspections for {@link JavaSemanticRules#METHOD_NAMED_UNDERSCORE}.
+ */
 @RegisteredInspection
 public class CoreMethodNamedUnderscoreInspection implements JavaInspectionRuleProvider {
+    /**
+     * Stable identifier used to register this inspection provider.
+     */
     public static final String ID = "railroad:core-method-named-underscore";
 
     private static final List<JavaInspectionRule> RULES = List.of(
@@ -22,9 +28,7 @@ public class CoreMethodNamedUnderscoreInspection implements JavaInspectionRulePr
             JavaSemanticRules.METHOD_NAMED_UNDERSCORE.defaultSeverity(),
             JavaSemanticRules.METHOD_NAMED_UNDERSCORE.messageTemplate(),
             Set.of("core", "naming"),
-            CoreMethodNamedUnderscoreInspection::reportMethodNamedUnderscore
-        )
-    );
+            CoreMethodNamedUnderscoreInspection::reportMethodNamedUnderscore));
 
     @Override
     public String id() {

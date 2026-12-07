@@ -34,6 +34,13 @@ public class JmodCLIBuilder implements CLIBuilder<Process, JmodCLIBuilder> {
         this.jdk = Objects.requireNonNull(jdk, "JDK cannot be null");
     }
 
+    /**
+     * Creates a builder that uses {@code jmod} from the supplied JDK.
+     *
+     * @param jdk the JDK providing the executable; must not be null
+     * @return a new builder ready for configuration
+     * @throws NullPointerException if jdk is null
+     */
     public static JmodCLIBuilder create(JDK jdk) {
         return new JmodCLIBuilder(jdk);
     }
@@ -434,6 +441,7 @@ public class JmodCLIBuilder implements CLIBuilder<Process, JmodCLIBuilder> {
     public Process run() {
         if (operationMode == null)
             throw new IllegalStateException("An operation mode must be specified.");
+
         if (jmodFile == null)
             throw new IllegalStateException("A JMOD file must be provided.");
 

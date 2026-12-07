@@ -15,10 +15,13 @@ import java.util.concurrent.TimeUnit;
  * Builder that constructs {@code keytool} invocations used to create and manage keystores,
  * certificates, and related trust material.
  *
- * <p>Each helper method adds the appropriate flag to the argument list and validates
- * required data before execution.</p>
+ * <p>
+ * Each helper method adds the appropriate flag to the argument list and validates
+ * required data before execution.
+ * </p>
  *
- * @see <a href="https://docs.oracle.com/en/java/javase/21/docs/specs/man/keytool.html">keytool command documentation</a>
+ * @see <a href="https://docs.oracle.com/en/java/javase/21/docs/specs/man/keytool.html">keytool command
+ *      documentation</a>
  */
 public class KeytoolCLIBuilder implements CLIBuilder<Process, KeytoolCLIBuilder> {
     private static final String EXECUTABLE_NAME = OperatingSystem.isWindows() ? "keytool.exe" : "keytool";
@@ -443,6 +446,7 @@ public class KeytoolCLIBuilder implements CLIBuilder<Process, KeytoolCLIBuilder>
     public KeytoolCLIBuilder keySize(int size) {
         if (size <= 0)
             throw new IllegalArgumentException("Key size must be positive");
+
         this.arguments.add("-keysize " + size);
         return this;
     }
@@ -468,6 +472,7 @@ public class KeytoolCLIBuilder implements CLIBuilder<Process, KeytoolCLIBuilder>
     public KeytoolCLIBuilder validityDays(int days) {
         if (days <= 0)
             throw new IllegalArgumentException("Validity days must be positive");
+
         this.arguments.add("-validity " + days);
         return this;
     }
@@ -952,6 +957,7 @@ public class KeytoolCLIBuilder implements CLIBuilder<Process, KeytoolCLIBuilder>
         for (String extension : extensions) {
             extension(extension);
         }
+
         return this;
     }
 
@@ -1012,23 +1018,81 @@ public class KeytoolCLIBuilder implements CLIBuilder<Process, KeytoolCLIBuilder>
      */
     @Getter
     public enum KeytoolCommand {
+        /**
+         * Generates a certificate signing request.
+         */
         CERTREQ("-certreq"),
+        /**
+         * Changes the alias of a keystore entry.
+         */
         CHANGE_ALIAS("-changealias"),
+        /**
+         * Deletes a keystore entry.
+         */
         DELETE("-delete"),
+        /**
+         * Exports a certificate from the keystore.
+         */
         EXPORT_CERT("-exportcert"),
-        GEN_CERT("-gencert"),
+        /**
+         * Generates a certificate from a certificate request.
+         */
+        GEN_CERT(
+            "-gencert"),
+        /**
+         * Generates a public/private key pair.
+         */
         GEN_KEYPAIR("-genkeypair"),
+        /**
+         * Generates a secret key.
+         */
         GEN_SECKEY("-genseckey"),
+        /**
+         * Imports a certificate or certificate chain.
+         */
         IMPORT_CERT("-importcert"),
-        IMPORT_PASS("-importpass"),
+        /**
+         * Imports a password into a secret key entry.
+         */
+        IMPORT_PASS(
+            "-importpass"),
+        /**
+         * Imports entries from another keystore.
+         */
         IMPORT_KEYSTORE("-importkeystore"),
+        /**
+         * Changes the password protecting a key.
+         */
         KEY_PASSWD("-keypasswd"),
+        /**
+         * Lists keystore entries.
+         */
         LIST("-list"),
-        PRINT_CERT("-printcert"),
+        /**
+         * Prints certificate contents.
+         */
+        PRINT_CERT(
+            "-printcert"),
+        /**
+         * Prints a certificate signing request.
+         */
         PRINT_CERT_REQ("-printcertreq"),
-        PRINT_CRL("-printcrl"),
+        /**
+         * Prints a certificate revocation list.
+         */
+        PRINT_CRL(
+            "-printcrl"),
+        /**
+         * Changes the keystore password.
+         */
         STORE_PASSWD("-storepasswd"),
+        /**
+         * Displays security information.
+         */
         SHOW_INFO("-showinfo"),
+        /**
+         * Displays the keytool version.
+         */
         VERSION("-version");
 
         private final String flag;

@@ -1,17 +1,21 @@
 package dev.railroadide.railroad.ide.language.impl.index;
 
 import dev.railroadide.railroad.ide.language.index.ProjectLanguageIndexer;
-import dev.railroadide.railroad.ide.sst.project.JavaProjectSemanticExtractor;
+import dev.railroadide.railroad.ide.language.index.ProjectIndexContext;
 import dev.railroadide.railroad.ide.sst.project.JavaProjectSemanticIndex;
+import dev.railroadide.railroad.ide.sst.project.JavaProjectSemanticIndexer;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.Locale;
 
-public final class JavaProjectLanguageIndexer implements ProjectLanguageIndexer<JavaProjectSemanticIndex, JavaProjectSemanticIndex.SourceFileIndex> {
-    private final JavaProjectSemanticExtractor extractor = new JavaProjectSemanticExtractor();
+/**
+ * Builds and incrementally updates semantic indexes for Java project source files.
+ */
+public final class JavaProjectLanguageIndexer
+    implements ProjectLanguageIndexer<JavaProjectSemanticIndex, JavaProjectSemanticIndex.SourceFileIndex> {
+    private final JavaProjectSemanticIndexer indexer = new JavaProjectSemanticIndexer();
 
     @Override
     public String languageId() {
@@ -25,52 +29,35 @@ public final class JavaProjectLanguageIndexer implements ProjectLanguageIndexer<
     }
 
     @Override
-    public JavaProjectSemanticIndex build(Path projectRoot, Collection<Path> sourceFiles) {
-        JavaProjectSemanticIndex.Builder builder = JavaProjectSemanticIndex.builder();
-
-        sourceFiles.stream()
+    public JavaProjectSemanticIndex build(ProjectIndexContext context, Collection<Path> sourceFiles) {
+        context.checkActive();
+        return indexer.build(sourceFiles.stream()
+            .peek(_ -> context.checkActive())
             .filter(this::supports)
             .sorted(Comparator.naturalOrder())
-            .forEach(path -> builder.putFile(indexFile(path, read(path))));
-
-        return builder.build();
+            .toList(), context::checkActive);
     }
 
     @Override
-    public JavaProjectSemanticIndex.SourceFileIndex indexFile(Path sourceFile, String sourceContent) {
-        return extractor.extract(sourceFile, sourceContent);
+    public JavaProjectSemanticIndex.SourceFileIndex indexFile(
+        ProjectIndexContext context,
+        Path sourceFile,
+        String sourceContent
+    ) {
+        return indexer.indexFile(sourceFile, sourceContent, context::checkActive);
     }
 
     @Override
-    public JavaProjectSemanticIndex withUpdatedFile(JavaProjectSemanticIndex index, Path sourceFile, JavaProjectSemanticIndex.SourceFileIndex indexedFile) {
-        JavaProjectSemanticIndex.Builder builder = JavaProjectSemanticIndex.builder();
-        index.files().forEach((path, fileIndex) -> {
-            if (!path.equals(sourceFile)) {
-                builder.putFile(fileIndex);
-            }
-        });
-
-        builder.putFile(indexedFile);
-        return builder.build();
+    public JavaProjectSemanticIndex withUpdatedFile(
+        JavaProjectSemanticIndex index,
+        Path sourceFile,
+        JavaProjectSemanticIndex.SourceFileIndex indexedFile
+    ) {
+        return index.withFile(indexedFile);
     }
 
     @Override
     public JavaProjectSemanticIndex withRemovedFile(JavaProjectSemanticIndex index, Path sourceFile) {
-        JavaProjectSemanticIndex.Builder builder = JavaProjectSemanticIndex.builder();
-        index.files().forEach((path, fileIndex) -> {
-            if (!path.equals(sourceFile)) {
-                builder.putFile(fileIndex);
-            }
-        });
-
-        return builder.build();
-    }
-
-    private static String read(Path path) {
-        try {
-            return Files.readString(path);
-        } catch (Exception exception) {
-            throw new RuntimeException("Failed to read " + path, exception);
-        }
+        return index.withoutFile(sourceFile);
     }
 }

@@ -6,6 +6,12 @@ import org.jetbrains.annotations.Nullable;
 import java.util.HashMap;
 import java.util.Map;
 
+/**
+ * A utility class for string manipulation and validation.
+ * This class provides various static methods for working with strings,
+ * including abbreviation generation, exception formatting, environment variable handling,
+ * and string array conversions.
+ */
 public final class StringUtils {
     /**
      * A regular expression pattern for validating and matching URLs.
@@ -15,7 +21,7 @@ public final class StringUtils {
     public static final String URL_REGEX = "(?:http(s)?:\\/\\/)?[\\w.-]+(?:\\.[\\w\\.-]+)+[\\w\\-\\._~:/?#\\[\\]@!\\$&'\\(\\)\\*\\+,;=.]+$";
 
     private StringUtils() {
-        // Utility class, no instantiation
+        throw new UnsupportedOperationException("Instantiated utility class");
     }
 
     /**
@@ -36,6 +42,12 @@ public final class StringUtils {
         return abbreviation.toString();
     }
 
+    /**
+     * Converts an exception and its causes into a string representation.
+     *
+     * @param exception The exception to convert.
+     * @return A string representation of the exception and its causes.
+     */
     public static String exceptionToString(Throwable exception) {
         var sb = new StringBuilder();
         sb.append(ExceptionUtils.formatException(exception));
@@ -138,7 +150,7 @@ public final class StringUtils {
     /**
      * Splits a string into an array of strings based on the specified delimiter.
      *
-     * @param str       The string to split.
+     * @param str The string to split.
      * @param delimiter The delimiter to use for splitting.
      * @return An array of strings obtained by splitting the input string.
      */
@@ -149,6 +161,12 @@ public final class StringUtils {
         return str.split(delimiter);
     }
 
+    /**
+     * Capitalizes the first letter of each word in the input string.
+     *
+     * @param input The input string to capitalize.
+     * @return A new string with the first letter of each word capitalized.
+     */
     public static String capitalizeFirstLetterOfEachWord(String input) {
         String[] words = input.split(" ");
         var capitalized = new StringBuilder();
@@ -181,21 +199,27 @@ public final class StringUtils {
         int[][] dp = new int[a.length() + 1][b.length() + 1];
 
         // Initialize the first row and column of the DP table.
-        for (int i = 0; i <= a.length(); i++) dp[i][0] = i;
-        for (int j = 0; j <= b.length(); j++) dp[0][j] = j;
+        for (int i = 0; i <= a.length(); i++) {
+            dp[i][0] = i;
+        }
+
+        for (int j = 0; j <= b.length(); j++) {
+            dp[0][j] = j;
+        }
 
         // Fill the DP table with the minimum edit distances.
+
         for (int i = 1; i <= a.length(); i++) {
             for (int j = 1; j <= b.length(); j++) {
                 int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
                 dp[i][j] = Math.min(
                     Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1),
-                    dp[i - 1][j - 1] + cost
-                );
+                    dp[i - 1][j - 1] + cost);
             }
         }
 
         // Return the final computed Levenshtein distance.
+
         return dp[a.length()][b.length()];
     }
 }

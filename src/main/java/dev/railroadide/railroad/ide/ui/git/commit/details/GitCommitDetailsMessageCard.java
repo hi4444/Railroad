@@ -14,7 +14,16 @@ import javafx.scene.text.Text;
 
 import java.util.List;
 
+/**
+ * Displays a commit message and related message actions.
+ */
 public class GitCommitDetailsMessageCard extends RRVBox {
+    /**
+     * Creates the message card for the supplied commit.
+     *
+     * @param project project whose files and workspace are being displayed
+     * @param commit commit to display or act on
+     */
     public GitCommitDetailsMessageCard(Project project, GitCommit commit) {
         super();
         getStyleClass().addAll("git-commit-details-message-vbox", "git-commit-details-message-card");
@@ -40,7 +49,8 @@ public class GitCommitDetailsMessageCard extends RRVBox {
         var dotText = new Text("•");
         dotText.getStyleClass().add("git-commit-details-message-dot");
 
-        var filesChangedText = new LocalizedText("railroad.git.commit.details.files_changed", additionsDeletions.size());
+        var filesChangedText = new LocalizedText("railroad.git.commit.details.files_changed",
+            additionsDeletions.size());
         filesChangedText.getStyleClass().add("git-commit-details-files-changed");
 
         var statsHBox = new RRHBox(6);

@@ -33,6 +33,13 @@ public class JmapCLIBuilder implements CLIBuilder<Process, JmapCLIBuilder> {
         this.jdk = Objects.requireNonNull(jdk, "JDK cannot be null");
     }
 
+    /**
+     * Creates a builder that uses {@code jmap} from the supplied JDK.
+     *
+     * @param jdk the JDK providing the executable; must not be null
+     * @return a new builder ready for configuration
+     * @throws NullPointerException if jdk is null
+     */
     public static JmapCLIBuilder create(JDK jdk) {
         return new JmapCLIBuilder(jdk);
     }
@@ -75,6 +82,13 @@ public class JmapCLIBuilder implements CLIBuilder<Process, JmapCLIBuilder> {
         return this;
     }
 
+    /**
+     * Sets the identifier of the process to inspect.
+     *
+     * @param pid the positive process identifier
+     * @return this builder
+     * @throws IllegalArgumentException if pid is zero or negative
+     */
     public JmapCLIBuilder processId(long pid) {
         if (pid <= 0)
             throw new IllegalArgumentException("PID must be positive");
@@ -133,8 +147,8 @@ public class JmapCLIBuilder implements CLIBuilder<Process, JmapCLIBuilder> {
      * Adds the `-dump` option to the `jmap` command to dump the heap with the specified options.
      *
      * @param liveOnly whether to include only live objects in the dump
-     * @param format   the format of the dump; must not be null
-     * @param file     the file to save the dump to; must not be null
+     * @param format the format of the dump; must not be null
+     * @param file the file to save the dump to; must not be null
      * @return the current `JmapCLIBuilder` instance
      * @throws NullPointerException if the format or file is null
      */
@@ -143,8 +157,10 @@ public class JmapCLIBuilder implements CLIBuilder<Process, JmapCLIBuilder> {
         Objects.requireNonNull(file, "Dump file cannot be null");
 
         var options = new StringJoiner(",");
-        if (liveOnly)
+        if (liveOnly) {
             options.add("live");
+        }
+
         options.add("format=" + format);
         options.add("file=" + file);
         this.arguments.add("-dump:" + options);

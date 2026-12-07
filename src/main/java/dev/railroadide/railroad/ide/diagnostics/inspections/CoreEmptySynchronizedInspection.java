@@ -11,8 +11,14 @@ import dev.railroadide.railroad.plugin.spi.inspection.JavaRuleContext;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * Provides built-in Java inspections for {@link JavaSemanticRules#EMPTY_SYNCHRONIZED}.
+ */
 @RegisteredInspection
 public class CoreEmptySynchronizedInspection implements JavaInspectionRuleProvider {
+    /**
+     * Stable identifier used to register this inspection provider.
+     */
     public static final String ID = "railroad:core-empty-synchronized";
 
     private static final List<JavaInspectionRule> RULES = List.of(
@@ -21,9 +27,7 @@ public class CoreEmptySynchronizedInspection implements JavaInspectionRuleProvid
             JavaSemanticRules.EMPTY_SYNCHRONIZED.defaultSeverity(),
             JavaSemanticRules.EMPTY_SYNCHRONIZED.messageTemplate(),
             Set.of("core", "control-flow"),
-            CoreEmptySynchronizedInspection::reportEmptySynchronized
-        )
-    );
+            CoreEmptySynchronizedInspection::reportEmptySynchronized));
 
     @Override
     public String id() {
@@ -41,8 +45,9 @@ public class CoreEmptySynchronizedInspection implements JavaInspectionRuleProvid
             if (block == null)
                 continue;
 
-            if (context.isEmptyBlock(block))
+            if (context.isEmptyBlock(block)) {
                 reporter.report(syntaxNode);
+            }
         }
     }
 }

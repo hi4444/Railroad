@@ -12,12 +12,12 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 /**
  * Tests for the {@link JDKCLI} class, ensuring that CLI builders correctly reference the associated JDK.
  */
-class JDKCLITest {
+public class JDKCLITest {
     private final JDK jdk = TestJdks.create(21);
 
     @Test
-    void launchBuildersReferenceProvidedJdk() {
-        JDKCLI cli = new JDKCLI(jdk);
+    public void launchBuildersReferenceProvidedJdk() {
+        var cli = new JDKCLI(jdk);
         assertBuilderHasJdk(cli.launchMainClass(Path.of("Main.class")), "launchMainClass");
         assertBuilderHasJdk(cli.launchJar(Path.of("app.jar")), "launchJar");
         assertBuilderHasJdk(cli.launchModule("module.name"), "launchModule");
@@ -25,8 +25,8 @@ class JDKCLITest {
     }
 
     @Test
-    void toolBuildersReferenceProvidedJdk() {
-        JDKCLI cli = new JDKCLI(jdk);
+    public void toolBuildersReferenceProvidedJdk() {
+        var cli = new JDKCLI(jdk);
         Map<String, Object> builders = new LinkedHashMap<>();
         builders.put("jar", cli.jar());
         builders.put("jarsigner", cli.jarsigner());

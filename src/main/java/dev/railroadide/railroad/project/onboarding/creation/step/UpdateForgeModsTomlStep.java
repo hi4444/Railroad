@@ -13,6 +13,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
+/**
+ * Reads the Forge {@code mods.toml} template and prepares optional metadata lines from project data.
+ * The current implementation modifies the lines in memory without writing them back to disk.
+ *
+ * @param files service used to locate and read the TOML template
+ */
 public record UpdateForgeModsTomlStep(FilesService files) implements CreationStep {
     private static final Pattern TOML_COMMENT_PATTERN = Pattern.compile("^#(\\w+=)|(\\[.+\\])");
 
@@ -38,7 +44,8 @@ public record UpdateForgeModsTomlStep(FilesService files) implements CreationSte
         boolean hasUpdateJson = ctx.data().contains(ForgeProjectKeys.UPDATE_JSON_URL);
         boolean hasDisplayUrl = ctx.data().contains(ForgeProjectKeys.DISPLAY_URL);
         boolean hasCredits = ctx.data().contains(ProjectData.DefaultKeys.CREDITS);
-        DisplayTest displayTest = ctx.data().getAsEnum(ForgeProjectKeys.DISPLAY_TEST, DisplayTest.class, DisplayTest.MATCH_VERSION);
+        DisplayTest displayTest = ctx.data().getAsEnum(ForgeProjectKeys.DISPLAY_TEST, DisplayTest.class,
+            DisplayTest.MATCH_VERSION);
         boolean clientSideOnly = ctx.data().getAsBoolean(ForgeProjectKeys.CLIENT_SIDE_ONLY, false);
 
         List<String> lines = files.readLines(modsTomlPath);
@@ -48,7 +55,8 @@ public record UpdateForgeModsTomlStep(FilesService files) implements CreationSte
         for (int index = 0; index < lines.size(); index++) {
             String line = lines.get(index);
             if (line.startsWith("#issueTrackerURL=") && hasIssues) {
-                lines.set(index, "issueTrackerURL=\"" + ctx.data().getAsString(ProjectData.DefaultKeys.ISSUES_URL) + "\"");
+                lines.set(index,
+                    "issueTrackerURL=\"" + ctx.data().getAsString(ProjectData.DefaultKeys.ISSUES_URL) + "\"");
             } else if (line.startsWith("#updateJSONURL=") && hasUpdateJson) {
                 lines.set(index, "updateJSONURL=\"" + ctx.data().getAsString(ForgeProjectKeys.UPDATE_JSON_URL) + "\"");
             } else if (line.startsWith("#displayURL=") && hasDisplayUrl) {

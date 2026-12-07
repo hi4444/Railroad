@@ -10,7 +10,16 @@ import java.util.Collections;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+/**
+ * Applies Java syntax styles using named regular-expression groups.
+ */
 public class RegexJavaSyntaxHighlighting {
+    /**
+     * Computes editor style spans for the supplied source text.
+     *
+     * @param text source text to highlight
+     * @return style spans containing syntax CSS classes
+     */
     public static StyleSpans<Collection<String>> computeHighlighting(String text) {
         long start = System.currentTimeMillis();
         Matcher matcher = Java.PATTERN.matcher(text);
@@ -30,30 +39,46 @@ public class RegexJavaSyntaxHighlighting {
     }
 
     private static @NotNull String getStyleClass(Matcher matcher) {
-        String styleClass =
-            matcher.group("IDENTIFIER") != null ? "identifier" :
-                matcher.group("METHOD") != null ? "method" :
-                    matcher.group("CLASS") != null ? "class" :
-                        matcher.group("KEYWORD") != null ? "keyword" :
-                            matcher.group("LITERAL") != null ? "literal" :
-                                matcher.group("STRING") != null ? "string" :
-                                    matcher.group("COMMENT") != null ? "comment" :
-                                        matcher.group("NUMBER") != null ? "number" :
-                                            matcher.group("OPERATOR") != null ? "operator" :
-                                                matcher.group("PAREN") != null ? "paren" :
-                                                    matcher.group("BRACE") != null ? "brace" :
-                                                        matcher.group("BRACKET") != null ? "bracket" :
-                                                            matcher.group("SEMICOLON") != null ? "semicolon" :
-                                                                matcher.group("ANNOTATION") != null ? "annotation" :
-                                                                    matcher.group("GENERIC") != null ? "generic" :
-                                                                        matcher.group("LAMBDA") != null ? "lambda" :
-                                                                            null;
+        String styleClass = matcher.group("IDENTIFIER") != null
+            ? "identifier"
+            : matcher.group("METHOD") != null
+                ? "method"
+                : matcher.group("CLASS") != null
+                    ? "class"
+                    : matcher.group("KEYWORD") != null
+                        ? "keyword"
+                        : matcher.group("LITERAL") != null
+                            ? "literal"
+                            : matcher.group("STRING") != null
+                                ? "string"
+                                : matcher.group("COMMENT") != null
+                                    ? "comment"
+                                    : matcher.group("NUMBER") != null
+                                        ? "number"
+                                        : matcher.group("OPERATOR") != null
+                                            ? "operator"
+                                            : matcher.group("PAREN") != null
+                                                ? "paren"
+                                                : matcher.group("BRACE") != null
+                                                    ? "brace"
+                                                    : matcher.group("BRACKET") != null
+                                                        ? "bracket"
+                                                        : matcher.group("SEMICOLON") != null
+                                                            ? "semicolon"
+                                                            : matcher.group("ANNOTATION") != null
+                                                                ? "annotation"
+                                                                : matcher.group("GENERIC") != null
+                                                                    ? "generic"
+                                                                    : matcher.group("LAMBDA") != null ? "lambda" : null;
         if (styleClass == null)
             throw new IllegalStateException("Unknown style class");
 
         return styleClass;
     }
 
+    /**
+     * Holds the regular-expression vocabulary used by the Java highlighter.
+     */
     public static class Java {
         private static final String[] KEYWORDS = new String[]{
             "abstract", "assert", "boolean", "break", "byte",
@@ -104,7 +129,6 @@ public class RegexJavaSyntaxHighlighting {
                 + "|(?<ANNOTATION>" + ANNOTATION_PATTERN + ")"
                 + "|(?<GENERIC>" + GENERIC_PATTERN + ")"
                 + "|(?<LAMBDA>" + LAMBDA_PATTERN + ")"
-                + "|(?<LITERAL>" + LITERAL_PATTERN + ")"
-        );
+                + "|(?<LITERAL>" + LITERAL_PATTERN + ")");
     }
 }

@@ -1,5 +1,6 @@
 package dev.railroadide.railroad.ide.diagnostics.inspections;
 
+import dev.railroadide.railroad.ide.sst.java.api.JavaTypes;
 import dev.railroadide.railroad.ide.diagnostics.RegisteredInspection;
 import dev.railroadide.railroad.ide.diagnostics.rules.java.JavaSemanticRules;
 import dev.railroadide.railroad.ide.sst.impl.java.JavaSyntaxKinds;
@@ -15,16 +16,20 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+/**
+ * Provides built-in Java inspections for {@link JavaSemanticRules#INTEGER_DIVISION_IN_FLOATING_POINT_CONTEXT}.
+ */
 @RegisteredInspection
 public class CoreIntegerDivisionInFloatingPointContextInspection implements JavaInspectionRuleProvider {
+    /**
+     * Stable identifier used to register this inspection provider.
+     */
     public static final String ID = "railroad:core-integer-division-in-floating-point-context";
 
     private static final Set<String> INTEGRAL_TYPE_PRIMITIVE_NAMES = Set.of(
-        "byte", "short", "int", "long", "char"
-    );
+        "byte", "short", "int", "long", "char");
     private static final Set<String> FLOATING_POINT_TYPE_PRIMITIVE_NAMES = Set.of(
-        "float", "double"
-    );
+        "float", "double");
 
     @Override
     public String id() {
@@ -39,12 +44,13 @@ public class CoreIntegerDivisionInFloatingPointContextInspection implements Java
                 JavaSemanticRules.INTEGER_DIVISION_IN_FLOATING_POINT_CONTEXT.defaultSeverity(),
                 JavaSemanticRules.INTEGER_DIVISION_IN_FLOATING_POINT_CONTEXT.messageTemplate(),
                 Set.of("core", "numeric-precision"),
-                CoreIntegerDivisionInFloatingPointContextInspection::reportIntegerDivisionInFloatingPointContext
-            )
-        );
+                CoreIntegerDivisionInFloatingPointContextInspection::reportIntegerDivisionInFloatingPointContext));
     }
 
-    private static void reportIntegerDivisionInFloatingPointContext(JavaRuleContext context, JavaInspectionRuleReporter reporter) {
+    private static void reportIntegerDivisionInFloatingPointContext(
+        JavaRuleContext context,
+        JavaInspectionRuleReporter reporter
+    ) {
         for (SyntaxNode binaryExpression : context.nodesOfKind(JavaSyntaxKinds.BINARY_EXPRESSION.id())) {
             if (!isIntegerDivision(context, binaryExpression))
                 continue;
@@ -80,14 +86,18 @@ public class CoreIntegerDivisionInFloatingPointContextInspection implements Java
                 continue;
             }
 
-            if(isFloatingPointExpressionContext(context, parent))
+            if (isFloatingPointExpressionContext(context, parent))
                 return true;
 
             current = parent;
         }
     }
 
-    private static boolean isInFloatingPointMethodArgContext(JavaRuleContext context, SyntaxNode current, SyntaxNode invocation) {
+    private static boolean isInFloatingPointMethodArgContext(
+        JavaRuleContext context,
+        SyntaxNode current,
+        SyntaxNode invocation
+    ) {
         return false;
     }
 
@@ -103,21 +113,21 @@ public class CoreIntegerDivisionInFloatingPointContextInspection implements Java
         if (children.size() != 2)
             return false;
 
-        Type left = context.inferredType(children.get(0)).orElse(new Type.UnknownType("<unknown>"));
-        Type right = context.inferredType(children.get(1)).orElse(new Type.UnknownType("<unknown>"));
+        Type left = context.inferredType(children.get(0)).orElse(new JavaTypes.UnknownType("<unknown>"));
+        Type right = context.inferredType(children.get(1)).orElse(new JavaTypes.UnknownType("<unknown>"));
 
         return isIntegralType(left) && isIntegralType(right);
     }
 
     private static boolean isIntegralType(Type type) {
         return type != null
-            && type.kind() == Type.Kind.PRIMITIVE
+            && type.kind() == JavaTypes.Kind.PRIMITIVE
             && INTEGRAL_TYPE_PRIMITIVE_NAMES.contains(type.displayName());
     }
 
     private static boolean isFloatingPointType(Type type) {
         return type != null
-            && type.kind() == Type.Kind.PRIMITIVE
+            && type.kind() == JavaTypes.Kind.PRIMITIVE
             && FLOATING_POINT_TYPE_PRIMITIVE_NAMES.contains(type.displayName());
     }
 }

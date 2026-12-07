@@ -13,10 +13,25 @@ public record GitRemote(String name, String fetchUrl, String pushUrl, Protocol p
      * Supported remote URL protocol classifications.
      */
     public enum Protocol {
+        /**
+         * An HTTP or HTTPS remote URL.
+         */
         HTTPS,
+        /**
+         * An SSH URL or an address containing an {@code @} user/host separator.
+         */
         SSH,
+        /**
+         * A remote URL using the {@code git://} transport.
+         */
         GIT,
+        /**
+         * A {@code file://} URL or a path beginning with {@code /}.
+         */
         FILE,
+        /**
+         * A remote address that does not match the recognized URL or path patterns.
+         */
         UNKNOWN;
 
         /**
@@ -26,17 +41,16 @@ public record GitRemote(String name, String fetchUrl, String pushUrl, Protocol p
          * @return detected protocol enum value
          */
         public static Protocol fromUrl(String url) {
-            if (url.startsWith("https://") || url.startsWith("http://")) {
+            if (url.startsWith("https://") || url.startsWith("http://"))
                 return HTTPS;
-            } else if (url.startsWith("ssh://") || url.contains("@")) {
+            else if (url.startsWith("ssh://") || url.contains("@"))
                 return SSH;
-            } else if (url.startsWith("git://")) {
+            else if (url.startsWith("git://"))
                 return GIT;
-            } else if (url.startsWith("file://") || url.startsWith("/")) {
+            else if (url.startsWith("file://") || url.startsWith("/"))
                 return FILE;
-            } else {
+            else
                 return UNKNOWN;
-            }
         }
     }
 }

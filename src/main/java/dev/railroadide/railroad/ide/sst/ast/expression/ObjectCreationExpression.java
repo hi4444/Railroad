@@ -5,7 +5,6 @@ import dev.railroadide.railroad.ide.sst.ast.AstNode;
 import dev.railroadide.railroad.ide.sst.ast.AstVisitor;
 import dev.railroadide.railroad.ide.sst.ast.Span;
 import dev.railroadide.railroad.ide.sst.ast.clazz.AnonymousClassDeclaration;
-import dev.railroadide.railroad.ide.sst.ast.typeref.ClassOrInterfaceTypeRef;
 import dev.railroadide.railroad.ide.sst.ast.typeref.TypeRef;
 import org.jetbrains.annotations.NotNull;
 
@@ -13,14 +12,25 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * A constructor call with optional qualification and an optional anonymous class body.
+ *
+ * @param span source range occupied by this node
+ * @param scope optional qualifying expression
+ * @param typeArguments explicit type arguments
+ * @param type type being instantiated
+ * @param constructorTypeArguments explicit constructor type arguments
+ * @param arguments argument expressions in source order
+ * @param anonymousClassDeclaration optional anonymous class body
+ */
 public record ObjectCreationExpression(
-        Span span,
-        Optional<Expression> scope,
-        List<TypeRef> typeArguments,
-        TypeRef type,
-        List<TypeRef> constructorTypeArguments,
-        List<Expression> arguments,
-        Optional<AnonymousClassDeclaration> anonymousClassDeclaration
+    Span span,
+    Optional<Expression> scope,
+    List<TypeRef> typeArguments,
+    TypeRef type,
+    List<TypeRef> constructorTypeArguments,
+    List<Expression> arguments,
+    Optional<AnonymousClassDeclaration> anonymousClassDeclaration
 ) implements Expression {
     @Override
     public AstKind kind() {

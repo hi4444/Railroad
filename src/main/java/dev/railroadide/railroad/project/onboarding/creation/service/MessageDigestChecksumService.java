@@ -8,6 +8,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 
+/**
+ * Computes file checksums with Java message digests as lowercase hexadecimal strings.
+ * Verification compares hexadecimal checksums without regard to case.
+ */
 public class MessageDigestChecksumService implements ChecksumService {
     @Override
     public String compute(Path file, String algorithm) throws Exception {
@@ -32,7 +36,10 @@ public class MessageDigestChecksumService implements ChecksumService {
 
     private static String toHex(byte[] bytes) {
         var sb = new StringBuilder();
-        for (byte b : bytes) sb.append(String.format("%02x", b));
+        for (byte b : bytes) {
+            sb.append(String.format("%02x", b));
+        }
+
         return sb.toString();
     }
 }

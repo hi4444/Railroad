@@ -63,6 +63,7 @@ public final class JDK {
 
     /**
      * Returns the absolute path to the JDK installation directory.
+     *
      * @return The path to the JDK.
      */
     public Path path() {
@@ -71,6 +72,7 @@ public final class JDK {
 
     /**
      * Returns the display name of this JDK.
+     *
      * @return The name of the JDK.
      */
     public String name() {
@@ -79,6 +81,7 @@ public final class JDK {
 
     /**
      * Returns the Java version of this JDK.
+     *
      * @return The Java version.
      */
     public JavaVersion version() {
@@ -87,6 +90,7 @@ public final class JDK {
 
     /**
      * Returns the brand of this JDK.
+     *
      * @return The JDK brand.
      */
     public Brand brand() {
@@ -95,6 +99,7 @@ public final class JDK {
 
     /**
      * Returns the command-line interface (CLI) utility for this JDK.
+     *
      * @return The JDKCLI instance.
      */
     public JDKCLI cli() {
@@ -121,16 +126,55 @@ public final class JDK {
      * Represents the brand or vendor of a JDK distribution.
      */
     public enum Brand {
+        /**
+         * Oracle JDK distributions identified by the {@code oracle} vendor key.
+         */
         ORACLE("oracle", "/images/Oracle-icon.svg"),
-        ADOPTIUM("temurin", "/images/Adoptium-icon.svg", "adoptopenjdk", "adoptium", "eclipse"),
+        /**
+         * Eclipse Temurin and AdoptOpenJDK distributions associated with Adoptium.
+         */
+        ADOPTIUM("temurin", "/images/Adoptium-icon.svg", "adoptopenjdk",
+            "adoptium", "eclipse"),
+        /**
+         * Azul distributions identified by the {@code zulu} or {@code azul} vendor names.
+         */
         AZUL("zulu", "/images/Azul-icon.svg", "azul"),
-        CORRETTO("corretto", FontAwesomeBrands.AMAZON, "amazon"),
-        BELL_SOFT("liberica", "/images/Liberica-icon.svg", "bellsoft"),
+        /**
+         * Amazon Corretto distributions.
+         */
+        CORRETTO("corretto",
+            FontAwesomeBrands.AMAZON, "amazon"),
+        /**
+         * BellSoft Liberica distributions.
+         */
+        BELL_SOFT("liberica", "/images/Liberica-icon.svg",
+            "bellsoft"),
+        /**
+         * GraalVM distributions identified by the {@code graalvm} or {@code graal} vendor names.
+         */
         GRAAL("graalvm", "/images/GraalVM-icon.svg", "graal"),
-        SAP("sapmachine", "/images/SAP-icon.svg", "sap"),
-        RED_HAT("redhat", FontAwesomeBrands.REDHAT, "red hat", "rhel"),
+        /**
+         * SAP SapMachine distributions.
+         */
+        SAP("sapmachine",
+            "/images/SAP-icon.svg", "sap"),
+        /**
+         * Red Hat distributions, including installations identified by {@code rhel}.
+         */
+        RED_HAT("redhat", FontAwesomeBrands.REDHAT, "red hat",
+            "rhel"),
+        /**
+         * Microsoft JDK distributions.
+         */
         MICROSOFT("microsoft", FontAwesomeBrands.MICROSOFT, "ms"),
-        IBM("ibm", "/images/IBM-icon.svg", "semeru"),
+        /**
+         * IBM distributions, including Semeru.
+         */
+        IBM("ibm",
+            "/images/IBM-icon.svg", "semeru"),
+        /**
+         * Fallback brand when release metadata, installation name, and path do not identify a known vendor.
+         */
         UNKNOWN("java", FontAwesomeBrands.JAVA);
 
         private final String key;
@@ -142,6 +186,7 @@ public final class JDK {
 
         /**
          * Constructs a Brand with a key, Ikon, and optional aliases.
+         *
          * @param key The primary identifier for the brand.
          * @param icon The Ikon associated with the brand.
          * @param aliases Additional names or identifiers for the brand.
@@ -154,6 +199,7 @@ public final class JDK {
 
         /**
          * Constructs a Brand with a key, image path, and optional aliases.
+         *
          * @param key The primary identifier for the brand.
          * @param imagePath The path to the image icon associated with the brand.
          * @param aliases Additional names or identifiers for the brand.
@@ -166,6 +212,7 @@ public final class JDK {
 
         /**
          * Constructs a Brand with a key and an Ikon, with no aliases.
+         *
          * @param key The primary identifier for the brand.
          * @param icon The Ikon associated with the brand.
          */
@@ -175,6 +222,7 @@ public final class JDK {
 
         /**
          * Constructs a Brand with a key and an image path, with no aliases.
+         *
          * @param key The primary identifier for the brand.
          * @param imagePath The path to the image icon associated with the brand.
          */
@@ -184,6 +232,7 @@ public final class JDK {
 
         /**
          * Checks if this brand has an associated Ikon.
+         *
          * @return {@code true} if an Ikon is present, {@code false} otherwise.
          */
         public boolean isIkon() {
@@ -192,6 +241,7 @@ public final class JDK {
 
         /**
          * Checks if this brand has an associated image path.
+         *
          * @return {@code true} if an image path is present, {@code false} otherwise.
          */
         public boolean isImage() {
@@ -229,6 +279,7 @@ public final class JDK {
             }
 
             // If release properties are inconclusive, fall back to string matching on name and path
+
             for (Brand brand : values()) {
                 if (brand == UNKNOWN)
                     continue;

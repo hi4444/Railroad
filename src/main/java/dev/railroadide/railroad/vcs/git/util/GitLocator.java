@@ -17,6 +17,12 @@ import java.util.Optional;
  */
 public class GitLocator {
     /**
+     * Creates a stateless locator; executable discovery is exposed through static methods.
+     */
+    public GitLocator() {
+    }
+
+    /**
      * Finds a usable git executable path.
      *
      * @return executable path when found

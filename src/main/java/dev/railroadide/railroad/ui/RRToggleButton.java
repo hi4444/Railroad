@@ -1,8 +1,10 @@
 package dev.railroadide.railroad.ui;
 
+import dev.railroadide.railroad.ui.animation.UIAnimations;
 import dev.railroadide.railroad.ui.localized.LocalizedTextProperty;
 import dev.railroadide.railroad.ui.styling.ButtonSize;
 import dev.railroadide.railroad.ui.styling.ButtonVariant;
+import javafx.animation.RotateTransition;
 import javafx.animation.ScaleTransition;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.ObjectProperty;
@@ -17,16 +19,28 @@ import org.kordamp.ikonli.Ikon;
 import org.kordamp.ikonli.fontawesome6.FontAwesomeSolid;
 import org.kordamp.ikonli.javafx.FontIcon;
 
+/**
+ * Railroad toggle button with localized text, optional graphics, press animations, and a loading indicator.
+ */
 public class RRToggleButton extends ToggleButton {
 
-	public static final String[] DEFAULT_STYLE_CLASSES = { "rr-button", "rr-toggle-button", "toggle-button" };
+    /**
+     * CSS classes installed when this control is initialized.
+     */
+    public static final String[] DEFAULT_STYLE_CLASSES = {"rr-button", "rr-toggle-button", "toggle-button"};
 
     private FontIcon icon;
 
     private Node originalGraphic;
     private FontIcon loadingSpinner;
+    private RotateTransition loadingSpinnerAnimation;
 
     private final BooleanProperty isLoading = new SimpleBooleanProperty(this, "isLoading", false);
+    /**
+     * Reports whether the loading presentation is active.
+     *
+     * @return true while the control displays its loading indicator
+     */
     public boolean getIsLoading() {
         return isLoading.get();
     }
@@ -35,35 +49,62 @@ public class RRToggleButton extends ToggleButton {
     private final BooleanProperty isSquare = new SimpleBooleanProperty(this, "isSquare", false);
     private final BooleanProperty isOutlined = new SimpleBooleanProperty(this, "isOutlined", false);
     private final BooleanProperty isFlat = new SimpleBooleanProperty(this, "isFlat", false);
-    private final ObjectProperty<ButtonVariant> variant = new SimpleObjectProperty<>(this, "variant", ButtonVariant.PRIMARY);
+    private final ObjectProperty<ButtonVariant> variant = new SimpleObjectProperty<>(this, "variant",
+        ButtonVariant.PRIMARY);
     private final ObjectProperty<ButtonSize> size = new SimpleObjectProperty<>(this, "size", ButtonSize.MEDIUM);
 
-	public RRToggleButton() {
+    /**
+     * Creates a toggle button with empty text and default styling.
+     */
+    public RRToggleButton() {
         this("");
     }
 
-	public RRToggleButton(String localizationKey, Ikon icon, Object... args) {
+    /**
+     * Creates a toggle button with an icon.
+     *
+     * @param localizationKey the translation key for the label
+     * @param icon the icon to display, or null for no icon
+     * @param args formatting arguments for the translation
+     */
+    public RRToggleButton(String localizationKey, Ikon icon, Object... args) {
         super();
 
         initialize(localizationKey, args);
         setIcon(icon);
     }
 
-	public RRToggleButton(String localizationKey, Node graphic, Object... args) {
-		super();
+    /**
+     * Creates a toggle button with a custom graphic.
+     *
+     * @param localizationKey the translation key for the label
+     * @param graphic the graphic to display, or null for none
+     * @param args formatting arguments for the translation
+     */
+    public RRToggleButton(String localizationKey, Node graphic, Object... args) {
+        super();
 
         initialize(localizationKey, args);
         setGraphic(graphic);
     }
 
+    /**
+     * Creates a toggle button with localized text.
+     *
+     * @param localizationKey the translation key for the label
+     * @param args formatting arguments for the translation
+     */
     public RRToggleButton(String localizationKey, Object... args) {
-		super();
+        super();
 
         initialize(localizationKey, args);
     }
 
     /**
-     * Create a primary toggle button
+     * Creates a toggle button with the primary visual variant.
+     *
+     * @param text the translation key for the button label
+     * @return a new primary toggle button
      */
     public static RRToggleButton primary(String text) {
         var button = new RRToggleButton(text);
@@ -72,7 +113,10 @@ public class RRToggleButton extends ToggleButton {
     }
 
     /**
-     * Create a secondary toggle button
+     * Creates a toggle button with the secondary visual variant.
+     *
+     * @param text the translation key for the button label
+     * @return a new secondary toggle button
      */
     public static RRToggleButton secondary(String text) {
         var button = new RRToggleButton(text);
@@ -81,7 +125,10 @@ public class RRToggleButton extends ToggleButton {
     }
 
     /**
-     * Create a ghost toggle button
+     * Creates a toggle button with the ghost visual variant.
+     *
+     * @param text the translation key for the button label
+     * @return a new ghost toggle button
      */
     public static RRToggleButton ghost(String text) {
         var button = new RRToggleButton(text);
@@ -90,7 +137,10 @@ public class RRToggleButton extends ToggleButton {
     }
 
     /**
-     * Create a danger toggle button
+     * Creates a toggle button with the danger visual variant.
+     *
+     * @param text the translation key for the button label
+     * @return a new danger toggle button
      */
     public static RRToggleButton danger(String text) {
         var button = new RRToggleButton(text);
@@ -99,7 +149,10 @@ public class RRToggleButton extends ToggleButton {
     }
 
     /**
-     * Create a success toggle button
+     * Creates a toggle button with the success visual variant.
+     *
+     * @param text the translation key for the button label
+     * @return a new success toggle button
      */
     public static RRToggleButton success(String text) {
         var button = new RRToggleButton(text);
@@ -108,7 +161,10 @@ public class RRToggleButton extends ToggleButton {
     }
 
     /**
-     * Create a warning toggle button
+     * Creates a toggle button with the warning visual variant.
+     *
+     * @param text the translation key for the button label
+     * @return a new warning toggle button
      */
     public static RRToggleButton warning(String text) {
         var button = new RRToggleButton(text);
@@ -116,8 +172,14 @@ public class RRToggleButton extends ToggleButton {
         return button;
     }
 
-	protected void initialize(String localizationKey, Object... args) {
-		getStyleClass().setAll(RRToggleButton.DEFAULT_STYLE_CLASSES);
+    /**
+     * Installs default styling, localization bindings, loading feedback, and press animations.
+     *
+     * @param localizationKey the initial label translation key
+     * @param args formatting arguments for the translation
+     */
+    protected void initialize(String localizationKey, Object... args) {
+        getStyleClass().setAll(RRToggleButton.DEFAULT_STYLE_CLASSES);
 
         setAlignment(Pos.CENTER);
 
@@ -127,8 +189,9 @@ public class RRToggleButton extends ToggleButton {
         loadingSpinner = new FontIcon(FontAwesomeSolid.SYNC_ALT);
         loadingSpinner.setIconSize(16);
         loadingSpinner.getStyleClass().add("loading-spinner");
+        loadingSpinnerAnimation = UIAnimations.spinner(loadingSpinner);
 
-        setOnMousePressed($ -> {
+        setOnMousePressed(_ -> {
             if (!getIsLoading()) {
                 var scale = new ScaleTransition(Duration.millis(100), this);
                 scale.setToX(0.95);
@@ -137,7 +200,7 @@ public class RRToggleButton extends ToggleButton {
             }
         });
 
-        setOnMouseReleased($ -> {
+        setOnMouseReleased(_ -> {
             if (!getIsLoading()) {
                 var scale = new ScaleTransition(Duration.millis(100), this);
                 scale.setToX(1.0);
@@ -146,7 +209,7 @@ public class RRToggleButton extends ToggleButton {
             }
         });
 
-        isLoading.addListener($ -> {
+        isLoading.addListener(_ -> {
             if (getIsLoading()) {
                 onLoading();
             } else {
@@ -154,43 +217,49 @@ public class RRToggleButton extends ToggleButton {
             }
         });
 
-        variant.addListener($ -> updateStyle());
-        size.addListener($ -> updateStyle());
-        isSquare.addListener($ -> updateStyle());
-        isOutlined.addListener($ -> updateStyle());
-        isFlat.addListener($ -> updateStyle());
+        variant.addListener(_ -> updateStyle());
+        size.addListener(_ -> updateStyle());
+        isSquare.addListener(_ -> updateStyle());
+        isOutlined.addListener(_ -> updateStyle());
+        isFlat.addListener(_ -> updateStyle());
 
         updateStyle();
         updateContent();
-	}
+    }
 
     /**
      * Set the button text using a localization key with optional formatting arguments.
      * The text will automatically update when the application language changes.
      *
      * @param localizationKey the localization key for the text
-     * @param args            optional formatting arguments for the localized text
+     * @param args optional formatting arguments for the localized text
      */
     public void setLocalizedText(String localizationKey, Object... args) {
         localizedText.setTranslation(localizationKey, args);
     }
 
     /**
-     * Set the button variant
+     * Sets the semantic color and emphasis variant.
+     *
+     * @param variant the visual variant to apply; must not be null
      */
     public void setVariant(ButtonVariant variant) {
         this.variant.set(variant);
     }
 
     /**
-     * Set the button size
+     * Sets the CSS size variant.
+     *
+     * @param size the button size to apply; must not be null
      */
     public void setButtonSize(ButtonSize size) {
         this.size.set(size);
     }
 
     /**
-     * Set an icon for the button
+     * Sets the icon used by the control's normal presentation.
+     *
+     * @param iconCode the icon to display, or null to remove the configured icon
      */
     public void setIcon(Ikon iconCode) {
         if (icon != null && getGraphic() == icon) {
@@ -225,6 +294,7 @@ public class RRToggleButton extends ToggleButton {
      * - The "loading" CSS class is removed
      * <p>
      * Example usage:
+     *
      * <pre>
      * RRToggleButton button = RRToggleButton.primary("Save");
      * button.setOnAction(e -> {
@@ -244,7 +314,9 @@ public class RRToggleButton extends ToggleButton {
     }
 
     /**
-     * Set the button as rounded
+     * Adds or removes rounded-corner styling.
+     *
+     * @param rounded true to enable rounded corners
      */
     public void setRounded(boolean rounded) {
         if (rounded) {
@@ -255,28 +327,34 @@ public class RRToggleButton extends ToggleButton {
     }
 
     /**
-     * Force the button into a square shape.
+     * Adds or removes square button styling.
+     *
+     * @param square true to request a square shape
      */
     public void setSquare(boolean square) {
         isSquare.set(square);
     }
 
     /**
-     * Set the button as outlined
+     * Adds or removes outlined button styling.
+     *
+     * @param outlined true to enable an outline
      */
     public void setOutlined(boolean outlined) {
         isOutlined.set(outlined);
     }
 
     /**
-     * Set the button as flat
+     * Adds or removes flat button styling.
+     *
+     * @param flat true to enable the flat variant
      */
     public void setFlat(boolean flat) {
         isFlat.set(flat);
     }
 
     /**
-     * Called when the button has started loading
+     * Disables the control, replaces its graphic with a spinner, and temporarily replaces localized text.
      */
     protected void onLoading() {
         textProperty().unbindBidirectional(localizedText);
@@ -297,12 +375,15 @@ public class RRToggleButton extends ToggleButton {
         }
 
         setGraphic(loadingContent);
+        loadingSpinnerAnimation.playFromStart();
     }
 
     /**
-     * Called when the button has stopped loading
+     * Stops the spinner, re-enables the control, and restores its localized text and graphic.
      */
     protected void onNotLoading() {
+        loadingSpinnerAnimation.stop();
+        loadingSpinner.setRotate(0);
         setDisable(false);
         getStyleClass().remove("loading");
 
@@ -342,14 +423,17 @@ public class RRToggleButton extends ToggleButton {
         styleClass.removeAll("primary", "secondary", "ghost", "danger", "success", "warning");
         styleClass.removeAll("small", "medium", "large");
 
-        if (isSquare.get())
+        if (isSquare.get()) {
             styleClass.add("square");
+        }
 
-        if (isOutlined.get())
+        if (isOutlined.get()) {
             styleClass.add("outlined");
+        }
 
-        if (isFlat.get())
+        if (isFlat.get()) {
             styleClass.add("flat");
+        }
 
         switch (variant.get()) {
             case PRIMARY -> styleClass.add("primary");
@@ -366,5 +450,4 @@ public class RRToggleButton extends ToggleButton {
             case LARGE -> styleClass.add("large");
         }
     }
-
 }

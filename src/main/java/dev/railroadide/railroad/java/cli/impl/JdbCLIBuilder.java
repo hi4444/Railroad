@@ -164,13 +164,13 @@ public class JdbCLIBuilder implements CLIBuilder<Process, JdbCLIBuilder> {
      * Connects to a running JVM using the specified connector. Corresponds to the {@code -connect} option.
      *
      * @param connectorName The name of the connector.
-     * @param arguments     A map of arguments for the connector.
+     * @param arguments A map of arguments for the connector.
      * @return This builder instance.
      */
     public JdbCLIBuilder connect(String connectorName, Map<String, String> arguments) {
         Objects.requireNonNull(connectorName, "Connector name cannot be null");
         Objects.requireNonNull(arguments, "Connector arguments cannot be null");
-        var builder = new StringBuilder("-connect ").append(connectorName);
+        StringBuilder builder = new StringBuilder("-connect ").append(connectorName);
         arguments.forEach((key, value) -> builder.append(":").append(key).append("=").append(value));
         this.arguments.add(builder.toString());
         return this;
@@ -267,7 +267,7 @@ public class JdbCLIBuilder implements CLIBuilder<Process, JdbCLIBuilder> {
     /**
      * Sets a system property for the debuggee JVM. Corresponds to the {@code -Dkey=value} option.
      *
-     * @param key   The property key.
+     * @param key The property key.
      * @param value The property value.
      * @return This builder instance.
      */
@@ -334,6 +334,7 @@ public class JdbCLIBuilder implements CLIBuilder<Process, JdbCLIBuilder> {
         if (mainClass != null) {
             command.add(mainClass);
         }
+
         command.addAll(targetArguments);
 
         var processBuilder = new ProcessBuilder();

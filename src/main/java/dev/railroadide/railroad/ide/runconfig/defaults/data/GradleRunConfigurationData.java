@@ -11,6 +11,7 @@ import dev.railroadide.railroad.ide.runconfig.RunConfigurationTypes;
 import dev.railroadide.railroad.java.JDK;
 import dev.railroadide.railroad.java.JDKManager;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
+import dev.railroadide.railroad.utility.javafx.JavaFXUtils;
 import dev.railroadide.railroad.project.onboarding.ProjectValidators;
 import dev.railroadide.railroad.settings.ui.DetectedJdkListPane;
 import dev.railroadide.railroad.utility.StringUtils;
@@ -36,10 +37,15 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 
+/**
+ * Stores Gradle task, project directory, Java runtime, and environment options and builds their editor form.
+ */
 @EqualsAndHashCode(callSuper = true)
 @Data
 public class GradleRunConfigurationData extends RunConfigurationData {
     private String task;
+    private String mainSource;
+    private String mainClass;
     private Path gradleProjectPath; // TODO: A different data type(?) that represents a Gradle project model
     private Map<String, String> environmentVariables = new HashMap<>();
     private String[] vmOptions = new String[0];
@@ -61,31 +67,40 @@ public class GradleRunConfigurationData extends RunConfigurationData {
 
         ObservableMap<Path, List<? extends RailroadGradleTask>> gradleTasksCache = FXCollections.observableHashMap();
         ObjectProperty<Path> gradleProjectPathProperty = new SimpleObjectProperty<>(this.gradleProjectPath);
-        gradleProjectPathProperty.addListener((observable, oldValue, newValue) ->
-            loadGradleTasksAsync(project, newValue, gradleTasksCache));
-        loadGradleTasksAsync(project, gradleProjectPathProperty.get(), gradleTasksCache);
+        if (mainSource == null) {
+            gradleProjectPathProperty
+                .addListener(
+                    (observable, oldValue, newValue) -> loadGradleTasksAsync(project, newValue, gradleTasksCache));
+            loadGradleTasksAsync(project, gradleProjectPathProperty.get(), gradleTasksCache);
+        }
 
         return createBaseFormBuilder(project, configuration)
             .appendSection(FormSection.create("railroad.runconfig.gradle.configuration.title")
-                .appendComponent(FormComponent.textField("task", "railroad.runconfig.gradle.configuration.task.label")
-                    .required()
-                    .text(() -> this.task != null ? this.task : "")
-                    .promptText("railroad.runconfig.gradle.configuration.task.prompt")
-                    .autoComplete(query ->
-                        filterGradleTaskSuggestions(query, gradleProjectPathProperty.get(), gradleTasksCache))
-                    .autoCompleteSuggestionCellFactory(createGradleTaskSuggestionCellFactory(
-                        gradleProjectPathProperty, gradleTasksCache))
-                    .autoCompleteShowSuggestionsOnEmpty(true)
-                    .validator(textField -> {
-                        String text = textField.getText();
-                        if (text == null || text.isBlank())
-                            return ValidationResult.error("railroad.runconfig.gradle.configuration.task.invalid");
+                .appendComponent(mainSource != null
+                    ? FormComponent
+                        .textField("mainClass", "railroad.runconfig.java_application.configuration.mainClass.label")
+                        .editable(false).text(this::getMainClass).build()
+                    : FormComponent.textField("task", "railroad.runconfig.gradle.configuration.task.label")
+                        .required()
+                        .text(() -> this.task != null ? this.task : "")
+                        .promptText("railroad.runconfig.gradle.configuration.task.prompt")
+                        .autoComplete(
+                            query -> filterGradleTaskSuggestions(query, gradleProjectPathProperty.get(),
+                                gradleTasksCache))
+                        .autoCompleteSuggestionCellFactory(createGradleTaskSuggestionCellFactory(
+                            gradleProjectPathProperty, gradleTasksCache))
+                        .autoCompleteShowSuggestionsOnEmpty(true)
+                        .validator(textField -> {
+                            String text = textField.getText();
+                            if (text == null || text.isBlank())
+                                return ValidationResult.error("railroad.runconfig.gradle.configuration.task.invalid");
 
-                        // TODO: Use a gradle project model to validate the task
-                        return ValidationResult.ok();
-                    })
-                    .build())
-                .appendComponent(FormComponent.directoryChooser("gradleProjectPath", "railroad.runconfig.gradle.configuration.projectPath.label")
+                            // TODO: Use a gradle project model to validate the task
+                            return ValidationResult.ok();
+                        })
+                        .build())
+                .appendComponent(FormComponent
+                    .directoryChooser("gradleProjectPath", "railroad.runconfig.gradle.configuration.projectPath.label")
                     .required()
                     .defaultPath(this.gradleProjectPath)
                     .validator(ProjectValidators::validateGradleProjectPath)
@@ -107,26 +122,29 @@ public class GradleRunConfigurationData extends RunConfigurationData {
                         this.gradleProjectPath = normalizedPath;
                     })
                     .build())
-                .appendComponent(FormComponent.textField("environmentVariables", "railroad.runconfig.gradle.configuration.envVariables.label")
+                .appendComponent(FormComponent
+                    .textField("environmentVariables", "railroad.runconfig.gradle.configuration.envVariables.label")
                     .required()
                     .text(() -> StringUtils.environmentVariablesToString(this.environmentVariables))
                     .promptText("railroad.runconfig.gradle.configuration.envVariables.prompt")
-                    .validator(textField -> !StringUtils.isValidEnvironmentVariablesString(textField.getText()) ?
-                        ValidationResult.error("railroad.runconfig.gradle.configuration.envVariables.invalid") :
-                        ValidationResult.ok())
+                    .validator(textField -> !StringUtils.isValidEnvironmentVariablesString(textField.getText())
+                        ? ValidationResult.error("railroad.runconfig.gradle.configuration.envVariables.invalid")
+                        : ValidationResult.ok())
                     .build())
-                .appendComponent(FormComponent.textField("vmOptions", "railroad.runconfig.gradle.configuration.vmOptions.label")
-                    .required()
-                    .text(() -> StringUtils.stringArrayToString(this.vmOptions, " "))
-                    .promptText("railroad.runconfig.gradle.configuration.vmOptions.prompt")
-                    .build())
-                .appendComponent(FormComponent.comboBox("javaHome", "railroad.runconfig.gradle.configuration.javaHome.label", JDK.class)
+                .appendComponent(
+                    FormComponent.textField("vmOptions", "railroad.runconfig.gradle.configuration.vmOptions.label")
+                        .required()
+                        .text(() -> StringUtils.stringArrayToString(this.vmOptions, " "))
+                        .promptText("railroad.runconfig.gradle.configuration.vmOptions.prompt")
+                        .build())
+                .appendComponent(FormComponent
+                    .comboBox("javaHome", "railroad.runconfig.gradle.configuration.javaHome.label", JDK.class)
                     .required()
                     .defaultValue(this::getJavaHome)
                     .items(JDKManager::getAvailableJDKs)
                     .translate(false)
                     .buttonCell(new DetectedJdkListPane.JdkCell())
-                    .cellFactory($ -> new DetectedJdkListPane.JdkCell())
+                    .cellFactory(_ -> new DetectedJdkListPane.JdkCell())
                     .keyFunction(jdk -> jdk != null ? jdk.path().toString() : "")
                     .valueOfFunction(jdkPath -> JDKManager.getAvailableJDKs()
                         .stream()
@@ -134,11 +152,14 @@ public class GradleRunConfigurationData extends RunConfigurationData {
                         .findFirst()
                         .orElse(null))
                     .bindComboBoxTo(javaHomeComboBoxProperty)
-                    .build())
-            ).build();
+                    .build()))
+            .build();
     }
 
-    private List<String> buildGradleTaskSuggestions(Path gradleProjectPath, ObservableMap<Path, List<? extends RailroadGradleTask>> gradleTasksCache) {
+    private List<String> buildGradleTaskSuggestions(
+        Path gradleProjectPath,
+        ObservableMap<Path, List<? extends RailroadGradleTask>> gradleTasksCache
+    ) {
         if (gradleProjectPath == null)
             return List.of();
 
@@ -148,14 +169,15 @@ public class GradleRunConfigurationData extends RunConfigurationData {
             return List.of();
         }
 
-        LinkedHashSet<String> suggestions = new LinkedHashSet<>();
+        Set<String> suggestions = new LinkedHashSet<>();
         for (RailroadGradleTask task : cachedTasks) {
             if (task == null)
                 continue;
 
             String taskName = task.getName();
-            if (taskName != null && !taskName.isBlank())
+            if (taskName != null && !taskName.isBlank()) {
                 suggestions.add(taskName);
+            }
 
             DomainObjectSet<? extends RailroadGradleTaskArgument> options = task.getArguments();
             if (options != null && !options.isEmpty()) {
@@ -171,13 +193,15 @@ public class GradleRunConfigurationData extends RunConfigurationData {
         return result;
     }
 
-    private Collection<String> filterGradleTaskSuggestions(String query, Path gradleProjectPath,
-                                                           ObservableMap<Path, List<? extends RailroadGradleTask>> gradleTasksCache) {
+    private Collection<String> filterGradleTaskSuggestions(
+        String query,
+        Path gradleProjectPath,
+        ObservableMap<Path, List<? extends RailroadGradleTask>> gradleTasksCache
+    ) {
         List<String> suggestions = buildGradleTaskSuggestions(gradleProjectPath, gradleTasksCache);
         String token = currentToken(query);
-        if (token.isBlank()) {
+        if (token.isBlank())
             return suggestions;
-        }
 
         String normalized = token.toLowerCase(Locale.ROOT);
         return suggestions.stream()
@@ -202,7 +226,8 @@ public class GradleRunConfigurationData extends RunConfigurationData {
 
     private Callback<ListView<String>, ListCell<String>> createGradleTaskSuggestionCellFactory(
         ObjectProperty<Path> gradleProjectPathProperty,
-        ObservableMap<Path, List<? extends RailroadGradleTask>> gradleTasksCache) {
+        ObservableMap<Path, List<? extends RailroadGradleTask>> gradleTasksCache
+    ) {
         return listView -> new ListCell<>() {
             @Override
             protected void updateItem(String item, boolean empty) {
@@ -222,8 +247,11 @@ public class GradleRunConfigurationData extends RunConfigurationData {
         };
     }
 
-    private @Nullable String findGradleTaskDescription(String taskOrOptionName, Path gradleProjectPath,
-                                                       ObservableMap<Path, List<? extends RailroadGradleTask>> gradleTasksCache) {
+    private @Nullable String findGradleTaskDescription(
+        String taskOrOptionName,
+        Path gradleProjectPath,
+        ObservableMap<Path, List<? extends RailroadGradleTask>> gradleTasksCache
+    ) {
         if (taskOrOptionName == null || gradleProjectPath == null)
             return null;
 
@@ -258,13 +286,13 @@ public class GradleRunConfigurationData extends RunConfigurationData {
         return null;
     }
 
-    private void loadGradleTasksAsync(Project project, Path gradleProjectPath, ObservableMap<Path, List<? extends RailroadGradleTask>> gradleTasksCache) {
+    private void loadGradleTasksAsync(
+        Project project,
+        Path gradleProjectPath,
+        ObservableMap<Path, List<? extends RailroadGradleTask>> gradleTasksCache
+    ) {
         if (gradleProjectPath == null) {
-            if (Platform.isFxApplicationThread()) {
-                gradleTasksCache.clear();
-            } else {
-                Platform.runLater(gradleTasksCache::clear);
-            }
+            JavaFXUtils.runOnApplicationThread(gradleTasksCache::clear);
 
             return;
         }
@@ -280,7 +308,8 @@ public class GradleRunConfigurationData extends RunConfigurationData {
 
                 Platform.runLater(() -> {
                     gradleTasksCache.put(gradleProjectPath, tasks);
-                    Railroad.LOGGER.debug("Cached {} Gradle tasks for {}", tasks != null ? tasks.size() : 0, gradleProjectPath);
+                    Railroad.LOGGER.debug("Cached {} Gradle tasks for {}", tasks != null ? tasks.size() : 0,
+                        gradleProjectPath);
                 });
             });
     }
@@ -328,9 +357,13 @@ public class GradleRunConfigurationData extends RunConfigurationData {
     @Override
     public void applyConfigurationFormData(FormData formData) {
         applyBaseFormData(formData);
-        this.task = formData.get("task", String.class);
+        if (mainSource == null) {
+            this.task = formData.get("task", String.class);
+        }
+
         this.gradleProjectPath = Path.of(formData.get("gradleProjectPath", String.class));
-        this.environmentVariables = StringUtils.stringToEnvironmentVariables(formData.get("environmentVariables", String.class));
+        this.environmentVariables = StringUtils
+            .stringToEnvironmentVariables(formData.get("environmentVariables", String.class));
         this.vmOptions = StringUtils.stringToStringArray(formData.get("vmOptions", String.class), " ");
         this.javaHome = formData.get("javaHome", JDK.class);
     }

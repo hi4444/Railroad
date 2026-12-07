@@ -12,8 +12,14 @@ import dev.railroadide.railroad.plugin.spi.inspection.JavaRuleContext;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * Provides built-in Java inspections for {@link JavaSemanticRules#PARAMETER_NAME_UNDERSCORE}.
+ */
 @RegisteredInspection
 public class CoreParameterNamedUnderscoreInspection implements JavaInspectionRuleProvider {
+    /**
+     * Stable identifier used to register this inspection provider.
+     */
     public static final String ID = "railroad:core-parameter-named-underscore";
 
     private static final List<JavaInspectionRule> RULES = List.of(
@@ -22,9 +28,7 @@ public class CoreParameterNamedUnderscoreInspection implements JavaInspectionRul
             JavaSemanticRules.PARAMETER_NAME_UNDERSCORE.defaultSeverity(),
             JavaSemanticRules.PARAMETER_NAME_UNDERSCORE.messageTemplate(),
             Set.of("core", "naming"),
-            CoreParameterNamedUnderscoreInspection::reportParameterNamedUnderscore
-        )
-    );
+            CoreParameterNamedUnderscoreInspection::reportParameterNamedUnderscore));
 
     @Override
     public String id() {
@@ -38,13 +42,13 @@ public class CoreParameterNamedUnderscoreInspection implements JavaInspectionRul
 
     private static void reportParameterNamedUnderscore(JavaRuleContext context, JavaInspectionRuleReporter reporter) {
         for (SyntaxNode syntaxNode : context.nodesOfKind("JAVA_PARAMETER")) {
-            Symbol symbol = context.declaredSymbol(syntaxNode).orElse(null);
-            if (symbol == null)
+            SyntaxNode parent = syntaxNode.parent().orElse(null);
+            if (parent == null || !"JAVA_PARAMETER_LIST".equals(parent.kind().id()))
                 continue;
 
-            String name = symbol.simpleName();
-            if (name.equalsIgnoreCase("_")) {
-                reporter.report(syntaxNode, name);
+            Symbol symbol = context.declaredSymbol(syntaxNode).orElse(null);
+            if (symbol != null && "_".equals(symbol.simpleName())) {
+                reporter.report(syntaxNode, symbol.simpleName());
             }
         }
     }

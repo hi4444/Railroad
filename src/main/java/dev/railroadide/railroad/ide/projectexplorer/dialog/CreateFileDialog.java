@@ -23,7 +23,17 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 // TODO: Refactor this to use WindowBuilder(?)
+/**
+ * Creates files or directories from the user's selected type and name.
+ */
 public class CreateFileDialog {
+    /**
+     * Shows a modal creation dialog owned by the supplied window.
+     *
+     * @param owner window owning the creation dialog
+     * @param path filesystem path to operate on
+     * @param type kind of file or directory to create
+     */
     public static void open(Window owner, Path path, FileCreateType type) {
         var dialog = new Stage(StageStyle.UTILITY);
         dialog.initOwner(owner);
@@ -54,7 +64,7 @@ public class CreateFileDialog {
         });
 
         var listView = new RRListView<TypeSelection>();
-        listView.setCellFactory(param -> new TypeSelectorCell());
+        listView.setCellFactory(_ -> new TypeSelectorCell());
         listView.getSelectionModel().selectedItemProperty().addListener((observable, oldValue, newValue) -> {
             if (newValue != null) {
                 textField.setText(switch (type) {
@@ -66,24 +76,28 @@ public class CreateFileDialog {
 
         listView.getItems().addAll(switch (type) {
             case JAVA_CLASS ->
-                new TypeSelection[]{TypeSelection.JAVA_CLASS, TypeSelection.JAVA_INTERFACE, TypeSelection.JAVA_ENUM, TypeSelection.JAVA_ANNOTATION};
+                new TypeSelection[]{TypeSelection.JAVA_CLASS, TypeSelection.JAVA_INTERFACE, TypeSelection.JAVA_ENUM,
+                    TypeSelection.JAVA_ANNOTATION};
+
             case JSON -> new TypeSelection[]{TypeSelection.JSON};
+
             case TXT -> new TypeSelection[]{TypeSelection.TXT};
+
             default -> new TypeSelection[0];
         });
 
         listView.getSelectionModel().selectFirst();
 
         var okButton = new RRButton("railroad.generic.ok");
-        okButton.setOnAction(event -> {
+        okButton.setOnAction(_ -> {
             dialog.hide();
 
             TypeSelection selectedItem = listView.getSelectionModel().getSelectedItem();
             if (type != FileCreateType.FOLDER && selectedItem != null) {
-                var template = selectedItem.getTemplate();
-                var fileName = textField.getText();
-                var extension = selectedItem.getExtension();
-                var content = template
+                String template = selectedItem.getTemplate();
+                String fileName = textField.getText();
+                String extension = selectedItem.getExtension();
+                String content = template
                     .replace("<package_loc>", path.toString().replace("\\", ".").replace("/", "."))
                     .replace("<class_name>", fileName);
 
@@ -126,12 +140,19 @@ public class CreateFileDialog {
         if (stylesheet != null) {
             scene.getStylesheets().add(stylesheet.toExternalForm());
         }
+
         dialog.setScene(scene);
         dialog.showAndWait();
     }
 
+    /**
+     * File templates available in the creation dialog.
+     */
     @Getter
     public enum TypeSelection {
+        /**
+         * Creates a Java class source file.
+         */
         JAVA_CLASS("Java Class", "java", null, """
             package <package_loc>.<class_name>;
 
@@ -141,6 +162,9 @@ public class CreateFileDialog {
                 }
             }
             """),
+        /**
+         * Creates a Java interface source file.
+         */
         JAVA_INTERFACE("Java Interface", "java", null, """
             package <package_loc>.<class_name>;
 
@@ -148,6 +172,9 @@ public class CreateFileDialog {
 
             }
             """),
+        /**
+         * Creates a Java enum source file.
+         */
         JAVA_ENUM("Java Enum", "java", null, """
             package <package_loc>.<class_name>;
 
@@ -155,6 +182,9 @@ public class CreateFileDialog {
 
             }
             """),
+        /**
+         * Creates a Java annotation type source file.
+         */
         JAVA_ANNOTATION("Java Annotation", "java", null, """
             package <package_loc>.<class_name>;
 
@@ -162,13 +192,18 @@ public class CreateFileDialog {
 
             }
             """),
+        /**
+         * Creates a JSON file.
+         */
         JSON("JSON File", "json", null, """
             {
 
             }
             """),
+        /**
+         * Creates a plain text file.
+         */
         TXT("Text File", "txt", null, "");
-
 
         private final String name;
         private final String extension;
@@ -183,6 +218,9 @@ public class CreateFileDialog {
         }
     }
 
+    /**
+     * Displays a file template with its label and icon.
+     */
     public static class TypeSelectorCell extends ListCell<TypeSelection> {
         @Override
         protected void updateItem(TypeSelection item, boolean empty) {

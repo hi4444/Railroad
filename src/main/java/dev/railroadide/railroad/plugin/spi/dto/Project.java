@@ -3,6 +3,7 @@ package dev.railroadide.railroad.plugin.spi.dto;
 import com.google.gson.JsonObject;
 import dev.railroadide.railroad.gradle.project.GradleManager;
 import dev.railroadide.railroad.ide.debug.DebuggingManager;
+import dev.railroadide.railroad.ide.runconfig.session.RunSessionManager;
 import dev.railroadide.railroad.ide.runconfig.RunConfigurationManager;
 import dev.railroadide.railroad.java.JDK;
 import dev.railroadide.railroad.project.License;
@@ -12,11 +13,14 @@ import dev.railroadide.railroad.project.facet.FacetType;
 import dev.railroadide.railroad.utility.json.JsonSerializable;
 import dev.railroadide.railroad.vcs.git.GitManager;
 import javafx.scene.image.Image;
+import javafx.stage.Stage;
+import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 /**
  * Represents a project in the Railroad plugin API.
@@ -56,15 +60,22 @@ public interface Project extends JsonSerializable<JsonObject> {
      * Get the facet of the specified type.
      *
      * @param type The facet type to get.
-     * @param <D>  The data type of the facet.
+     * @param <D> The data type of the facet.
      * @return An Optional containing the facet if found, otherwise empty.
      */
     <D> Optional<Facet<D>> getFacet(FacetType<D> type);
 
     /**
      * Open the project in the IDE.
+     *
+     * @param stage The stage to use for the IDE, can be {@code null} if a new stage should be used
      */
-    void open();
+    void open(@Nullable Stage stage);
+
+    /**
+     * Close the project in the IDE.
+     */
+    void close();
 
     /**
      * Get the unique identifier of the project.
@@ -98,9 +109,11 @@ public interface Project extends JsonSerializable<JsonObject> {
      * Build the project using the specified JDK.
      *
      * @param jdk the JDK to use for building the project
+     * @param output receiver of the build's standard output as it is written
+     * @param error receiver of the build's standard error as it is written
      * @return a CompletableFuture that completes with a Runnable to execute after the build is finished
      */
-    CompletableFuture<Runnable> build(JDK jdk);
+    CompletableFuture<Runnable> build(JDK jdk, Consumer<String> output, Consumer<String> error);
 
     /**
      * Get a description of the project.
@@ -152,6 +165,13 @@ public interface Project extends JsonSerializable<JsonObject> {
     DebuggingManager getDebuggingManager();
 
     /**
+     * Get the run sessions launched from the project's run configurations.
+     *
+     * @return the RunSessionManager for the project
+     */
+    RunSessionManager getRunSessions();
+
+    /**
      * Get the ProjectDataStore for the project.
      *
      * @return the ProjectDataStore for the project
@@ -187,6 +207,4 @@ public interface Project extends JsonSerializable<JsonObject> {
     default String getPathString() {
         return getPath().toAbsolutePath().toString();
     }
-
-
 }

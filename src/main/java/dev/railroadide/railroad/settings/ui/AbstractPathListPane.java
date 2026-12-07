@@ -34,10 +34,20 @@ public abstract class AbstractPathListPane extends RRVBox {
     @Getter
     private final ListView<Path> listView = new RRListView<>(paths);
 
-    protected AbstractPathListPane(Collection<Path> initialPaths,
-                                   String placeholderKey,
-                                   String addTooltipKey,
-                                   String removeTooltipKey) {
+    /**
+     * Creates a path list pane initialized with the supplied paths and localization keys.
+     *
+     * @param initialPaths paths to display initially
+     * @param placeholderKey localization key for the empty-list placeholder
+     * @param addTooltipKey localization key for the add button tooltip
+     * @param removeTooltipKey localization key for the remove button tooltip
+     */
+    protected AbstractPathListPane(
+        Collection<Path> initialPaths,
+        String placeholderKey,
+        String addTooltipKey,
+        String removeTooltipKey
+    ) {
         setFillWidth(true);
         getStyleClass().add("path-list-pane");
 
@@ -51,6 +61,7 @@ public abstract class AbstractPathListPane extends RRVBox {
                 setText(empty || item == null ? null : item.toString());
             }
         });
+
         VBox.setVgrow(listView, Priority.NEVER);
 
         var controls = new RRHBox();
@@ -69,16 +80,15 @@ public abstract class AbstractPathListPane extends RRVBox {
 
         controls.getChildren().addAll(addButton, removeButton);
 
-        addButton.setOnAction($ -> {
+        addButton.setOnAction(_ -> {
             Path selected = choosePath();
-            if (selected == null) {
+            if (selected == null)
                 return;
-            }
 
             addPath(selected);
         });
 
-        removeButton.setOnAction($ -> {
+        removeButton.setOnAction(_ -> {
             Path selected = listView.getSelectionModel().getSelectedItem();
             if (selected != null) {
                 paths.remove(selected);
@@ -93,9 +103,18 @@ public abstract class AbstractPathListPane extends RRVBox {
         setPaths(initialPaths);
     }
 
-    protected AbstractPathListPane(String placeholderKey,
-                                   String addTooltipKey,
-                                   String removeTooltipKey) {
+    /**
+     * Creates an empty path list pane using the supplied localization keys.
+     *
+     * @param placeholderKey localization key for the empty-list placeholder
+     * @param addTooltipKey localization key for the add button tooltip
+     * @param removeTooltipKey localization key for the remove button tooltip
+     */
+    protected AbstractPathListPane(
+        String placeholderKey,
+        String addTooltipKey,
+        String removeTooltipKey
+    ) {
         this(Collections.emptyList(), placeholderKey, addTooltipKey, removeTooltipKey);
     }
 
@@ -108,6 +127,8 @@ public abstract class AbstractPathListPane extends RRVBox {
 
     /**
      * Returns the currently listed paths.
+     *
+     * @return a copy of the currently listed paths
      */
     public List<Path> getPaths() {
         return new ArrayList<>(paths);
@@ -115,6 +136,8 @@ public abstract class AbstractPathListPane extends RRVBox {
 
     /**
      * Replaces the current list of paths with the given collection.
+     *
+     * @param newPaths paths to display; {@code null} is treated as an empty collection
      */
     public void setPaths(Collection<Path> newPaths) {
         paths.setAll(normalizePaths(newPaths));
@@ -151,13 +174,19 @@ public abstract class AbstractPathListPane extends RRVBox {
 
         try {
             return path.toAbsolutePath().normalize();
-        } catch (InvalidPathException ignored) {
+        } catch (InvalidPathException _) {
             return null;
         }
     }
 
+    /**
+     * Converts a list of paths into a JSON array containing their string forms.
+     *
+     * @param paths paths to serialize
+     * @return a JSON array containing the supplied paths
+     */
     public static JsonElement toJson(List<Path> paths) {
-        var array = new JsonArray();
+        JsonArray array = new JsonArray();
         for (Path path : paths) {
             array.add(path.toString());
         }
@@ -165,17 +194,23 @@ public abstract class AbstractPathListPane extends RRVBox {
         return array;
     }
 
+    /**
+     * Reads paths from a JSON array, ignoring malformed entries and non-array values.
+     *
+     * @param jsonElement JSON value containing serialized paths
+     * @return the paths represented by the value, or an empty list when it is not an array
+     */
     public static List<Path> fromJson(JsonElement jsonElement) {
-        var paths = new ArrayList<Path>();
+        List<Path> paths = new ArrayList<Path>();
         if (jsonElement == null || !jsonElement.isJsonArray())
             return paths;
 
-        var jsonArray = jsonElement.getAsJsonArray();
+        Iterable<JsonElement> jsonArray = jsonElement.getAsJsonArray();
         for (JsonElement element : jsonArray) {
             try {
                 Path path = Path.of(element.getAsString());
                 paths.add(path);
-            } catch (InvalidPathException ignored) {
+            } catch (InvalidPathException _) {
             }
         }
 

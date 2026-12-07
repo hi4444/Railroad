@@ -1,34 +1,203 @@
 package dev.railroadide.railroad.ide.diagnostics.inspections;
 
 import dev.railroadide.railroad.ide.diagnostics.JavaInspectionRuleEngine;
-import dev.railroadide.railroad.ide.diagnostics.JavaInspectionRuleSettings;
+import dev.railroadide.railroad.ide.sst.document.api.DocumentUri;
+import dev.railroadide.railroad.ide.language.impl.index.JavaWorkspaceAnalysis;
 import dev.railroadide.railroad.ide.sst.impl.java.JavaSemanticAnalyzer;
+import dev.railroadide.railroad.ide.sst.project.*;
 import dev.railroadide.railroad.ide.sst.semantic.api.SemanticDiagnostic;
-import dev.railroadide.railroad.plugin.spi.inspection.JavaInspectionReporter;
-import dev.railroadide.railroad.plugin.spi.inspection.JavaInspectionRule;
+import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxNode;
 import dev.railroadide.railroad.plugin.spi.inspection.JavaInspectionRuleProvider;
 import dev.railroadide.railroad.plugin.spi.inspection.JavaRuleContext;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import javax.tools.ToolProvider;
+import java.io.File;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
+import static dev.railroadide.railroad.ide.diagnostics.inspections.JavaInspectionTestSupport.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-class CoreInspectionRulesTest {
+public class CoreInspectionRulesTest {
 
     @Test
-    void coreProvidersExposeExpectedRuleIds() {
+    public void enumConstantsImplementAbstractMethodsIndependently() {
+        String source = """
+            enum Mode {
+                FIRST { @Override public int apply(int n) { return super.adjust(n); } },
+                SECOND { @Override public int apply(int n) { return n + 1; } },
+                MISSING,
+                OVERLOAD { public int apply() { return 0; } };
+
+                public abstract int apply(int n);
+                int adjust(int n) { return n; }
+            }
+            """;
+        List<SemanticDiagnostic> diagnostics = runProviders(
+            List.of(new CoreInheritanceInspection(), new CoreModifierInspection(),
+                new CoreDuplicateDeclarationInspection(), new CoreCallResolutionInspection(),
+                new CoreNameResolutionInspection()),
+            Path.of("Mode.java"), source, JavaProjectSemanticIndex.empty());
+        assertEquals(List.of("SEM_MISSING_IMPLEMENTATION", "SEM_MISSING_IMPLEMENTATION"),
+            diagnostics.stream().map(SemanticDiagnostic::code).toList(), diagnostics::toString);
+        assertEquals(List.of(source.indexOf("MISSING"), source.indexOf("OVERLOAD")),
+            diagnostics.stream().map(SemanticDiagnostic::startOffset).toList());
+    }
+
+    @Test
+    public void enumConstantsCanRenameMethodTypeParametersWhenOverriding() {
+        String source = """
+            enum Mode {
+                FIRST { @Override <U> int count(U value) { return 1; } };
+                abstract <T> int count(T value);
+            }
+            """;
+        assertEquals(List.of(), runProvider(new CoreInheritanceInspection(), source));
+    }
+
+    @Test
+    public void arrayDimensionsAfterTheNameBelongToTheDeclaredType() {
+        String source = """
+            class Example {
+                int values[] = new int[2];
+                int matrix[][] = new int[1][1], plain = 0;
+                int count(String args[]) {
+                    Integer boxes[] = { 1 }, box = boxes[0];
+                    int copy[] = values;
+                    return copy.length + args.length + matrix[0].length + boxes.length + box + plain;
+                }
+                int wrong[] = 1;
+            }
+            """;
+        List<SemanticDiagnostic> diagnostics = runProviders(
+            List.of(new CoreAssignmentInspection(), new CoreMemberResolutionInspection()),
+            Path.of("Example.java"), source, JavaProjectSemanticIndex.empty());
+
+        assertEquals(List.of("SEM_INCOMPATIBLE_ASSIGNMENT"),
+            diagnostics.stream().map(SemanticDiagnostic::code).toList(), diagnostics::toString);
+        int wrong = source.indexOf("wrong");
+        assertTrue(diagnostics.getFirst().startOffset() <= wrong && wrong < diagnostics.getFirst().endOffset());
+    }
+
+    @Test
+    public void implicitSupertypesProvideTheirMembersAndConversions() {
+        String source = """
+            import java.io.Serializable;
+            import java.lang.annotation.Annotation;
+
+            interface Shape { int sides(); }
+            interface Listener { void changed(String before, String after); }
+            @interface Marker { int value() default 0; }
+            class Example {
+                Listener listener;
+                void listen() { listener = (_, _) -> listen(); Shape square = () -> 4; }
+                Class<?> type(Shape shape) { return shape.getClass(); }
+                String text(Shape shape) { return shape.toString() + shape.hashCode() + shape.equals(shape); }
+                Object marker(Marker marker) { return marker.toString() + marker.annotationType(); }
+                Annotation widen(Marker marker) { Annotation annotation = marker; return annotation; }
+                Object arrays(int[] values, String[] names) {
+                    Serializable serializable = values;
+                    Cloneable cloneable = names;
+                    Object[] objects = names;
+                    return serializable.toString() + cloneable + objects.length;
+                }
+            }
+            """;
+        List<SemanticDiagnostic> diagnostics = Stream
+            .of(new CoreCallResolutionInspection(), new CoreAssignmentInspection(),
+                new CoreMemberResolutionInspection(), new CoreTypeResolutionInspection())
+            .flatMap(provider -> runProvider(provider, source).stream()).toList();
+
+        assertEquals(List.of(), diagnostics, diagnostics::toString);
+    }
+
+    @Test
+    public void lambdasTargetFunctionalInterfacesAndPreferValueResultsAcrossFiles() {
+        Map<Path, String> sources = new LinkedHashMap<>();
+        sources.put(Path.of("demo/Store.java").toAbsolutePath().normalize(), """
+            package demo;
+            public class Store {
+                public interface Listener { void changed(String path, String kind); }
+            }
+            """);
+        sources.put(Path.of("demo/Type.java").toAbsolutePath().normalize(), """
+            package demo;
+            public interface Type {
+                interface Kind { String id(); }
+            }
+            """);
+        Path examplePath = Path.of("demo/Example.java").toAbsolutePath().normalize();
+        String example = """
+            package demo;
+            class Example {
+                private Store.Listener listener;
+                void listen() { listener = (_, _) -> listen(); Type.Kind kind = () -> "demo:kind"; }
+                byte[] bytes() { return null; }
+                private static <T> T io(String uri, Supplier<T> supplier) { return null; }
+                private static void io(String uri, Action action) {}
+                private interface Supplier<T> { T get() throws Exception; }
+                private interface Action { void run() throws Exception; }
+                byte[] copy() { byte[] copied = io("uri", () -> bytes()); io("uri", () -> listen()); return copied; }
+            }
+            """;
+        sources.put(examplePath, example);
+        var builder = JavaProjectSemanticIndex.builder();
+        sources.forEach((path, text) -> builder.putFile(new JavaProjectSemanticExtractor().extract(path, text)));
+        JavaProjectSemanticIndex sourceIndex = builder.build();
+        var symbols = new CompositeJavaSymbolIndex(List.of(sourceIndex, JavaJdkSymbolIndex.fromCurrentRuntime()));
+        var index = new JavaWorkspaceAnalysis(sourceIndex, symbols, sources, List.of(),
+            Path.of(System.getProperty("java.home")));
+        var model = JavaSemanticAnalyzer.analyzeFacts(example, index);
+        var context = new JavaRuleContext(examplePath, example, model, index);
+
+        List<SemanticDiagnostic> diagnostics = JavaInspectionRuleEngine
+            .collectDiagnostics(new CoreAssignmentInspection(), context);
+
+        assertEquals(List.of(), diagnostics, diagnostics::toString);
+    }
+
+    @Test
+    public void receiverParametersAreNotFormalParameters() {
+        String source = """
+            class Example {
+                void run(Example this) {}
+                void run(Example this, int value) {}
+                void call() { run(); run(1); new Inner(); }
+                class Inner {
+                    Inner(Example Example.this) {}
+                }
+            }
+            """;
+        List<SemanticDiagnostic> diagnostics = runProviders(
+            List.of(new CoreCallResolutionInspection(), new CoreNameResolutionInspection(),
+                new CoreTypeResolutionInspection(), new CoreDuplicateDeclarationInspection()),
+            Path.of("Example.java"), source, JavaProjectSemanticIndex.empty());
+
+        assertEquals(List.of(), diagnostics, diagnostics::toString);
+    }
+
+    @Test
+    public void coreProvidersExposeExpectedRuleIds() {
         assertRuleIds(new CoreDuplicateDeclarationInspection(), Set.of("SEM_DUPLICATE_DECLARATION"));
-        assertRuleIds(new CoreImportInspection(), Set.of("SEM_DUPLICATE_IMPORT", "SEM_AMBIGUOUS_IMPORT", "SEM_UNRESOLVED_IMPORT"));
+        assertRuleIds(new CoreImportInspection(),
+            Set.of("SEM_DUPLICATE_IMPORT", "SEM_AMBIGUOUS_IMPORT", "SEM_UNRESOLVED_IMPORT",
+                "SEM_UNUSED_IMPORT"));
         assertRuleIds(new CoreNameResolutionInspection(), Set.of("SEM_UNRESOLVED_NAME", "SEM_AMBIGUOUS_NAME"));
-        assertRuleIds(new CoreTypeResolutionInspection(), Set.of("SEM_UNRESOLVED_TYPE"));
+        assertRuleIds(new CoreTypeResolutionInspection(), Set.of("SEM_UNRESOLVED_TYPE", "SEM_SELF_REFERENCING_VAR"));
         assertRuleIds(new CoreMemberResolutionInspection(), Set.of("SEM_UNRESOLVED_MEMBER"));
-        assertRuleIds(new CoreCallResolutionInspection(), Set.of("SEM_UNRESOLVED_CALL"));
-        assertRuleIds(new CoreAccessibilityInspection(), Set.of("SEM_INACCESSIBLE_TYPE", "SEM_INACCESSIBLE_MEMBER", "SEM_INACCESSIBLE_CALL"));
+        assertRuleIds(new CoreCallResolutionInspection(), Set.of("SEM_UNRESOLVED_CALL", "SEM_AMBIGUOUS_CALL"));
+        assertRuleIds(new CoreAccessibilityInspection(),
+            Set.of("SEM_INACCESSIBLE_TYPE", "SEM_INACCESSIBLE_MEMBER", "SEM_INACCESSIBLE_CALL"));
         assertRuleIds(new CoreInheritanceInspection(), Set.of(
             "SEM_INVALID_INHERITANCE",
             "SEM_MISSING_IMPLEMENTATION",
@@ -42,14 +211,18 @@ class CoreInspectionRulesTest {
             "SEM_UNREACHABLE_CATCH",
             "SEM_INVALID_EXCEPTION_TYPE",
             "SEM_DISALLOWED_EXCEPTION_IN_METHOD_SIGNATURE"));
-        assertRuleIds(new CoreDefiniteAssignmentInspection(), Set.of("SEM_UNASSIGNED_VARIABLE", "SEM_ILLEGAL_FINAL_ASSIGNMENT", "SEM_UNINITIALIZED_FINAL_FIELD"));
+        assertRuleIds(new CoreDefiniteAssignmentInspection(),
+            Set.of("SEM_UNASSIGNED_VARIABLE", "SEM_ILLEGAL_FINAL_ASSIGNMENT", "SEM_UNINITIALIZED_FINAL_FIELD"));
         assertRuleIds(new CoreAssignmentInspection(), Set.of("SEM_INCOMPATIBLE_ASSIGNMENT"));
+        assertRuleIds(new CoreImplicitNumericConversionInspection(), Set.of("SEM_IMPLICIT_NUMERIC_CONVERSION"));
         assertRuleIds(new CoreNegativeHexIntInLongContextInspection(), Set.of("SEM_NEGATIVE_HEX_INT_IN_LONG_CONTEXT"));
         assertRuleIds(new CoreOverlyStrongTypeCastInspection(), Set.of("SEM_OVERLY_STRONG_TYPE_CAST"));
-        assertRuleIds(new CoreCastConflictingWithInstanceofInspection(), Set.of("SEM_CAST_CONFLICTING_WITH_INSTANCEOF"));
+        assertRuleIds(new CoreCastConflictingWithInstanceofInspection(),
+            Set.of("SEM_CAST_CONFLICTING_WITH_INSTANCEOF"));
         assertRuleIds(new CoreWildcardImportInspection(), Set.of("SEM_WILDCARD_IMPORT"));
         assertRuleIds(new CoreEmptyCatchInspection(), Set.of("SEM_EMPTY_CATCH"));
-        assertRuleIds(new CorePublicClassNotNamedAfterFileInspection(), Set.of("SEM_PUBLIC_CLASS_NOT_NAMED_AFTER_FILE"));
+        assertRuleIds(new CorePublicClassNotNamedAfterFileInspection(),
+            Set.of("SEM_PUBLIC_CLASS_NOT_NAMED_AFTER_FILE"));
         assertRuleIds(new CoreLowerCaseClassNameInspection(), Set.of("SEM_LOWERCASE_CLASS_NAME"));
         assertRuleIds(new CoreMethodNamedTODOInspection(), Set.of("SEM_METHOD_NAMED_TODO"));
         assertRuleIds(new CoreMethodNamedUnderscoreInspection(), Set.of("SEM_METHOD_NAMED_UNDERSCORE"));
@@ -61,25 +234,31 @@ class CoreInspectionRulesTest {
         assertRuleIds(new CoreFieldNameSameAsClassInspection(), Set.of("SEM_FIELD_NAME_SAME_AS_CLASS_NAME"));
         assertRuleIds(new CoreParameterNamedUnderscoreInspection(), Set.of("SEM_PARAMETER_NAME_UNDERSCORE"));
         assertRuleIds(new CoreUnreachableCodeInspection(), Set.of("SEM_UNREACHABLE_CODE"));
-        assertRuleIds(new CoreAssertionCanBeReplacedWithIfStatementInspection(), Set.of("SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT"));
+        assertRuleIds(new CoreAssertionCanBeReplacedWithIfStatementInspection(),
+            Set.of("SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT"));
         assertRuleIds(new CoreAssertionWithSideEffectsInspection(), Set.of("SEM_ASSERTION_WITH_SIDE_EFFECTS"));
-        assertRuleIds(new CoreFeatureEnvyInspection(), Set.of("SEM_FEATURE_ENVY_MANIPULATE", "SEM_FEATURE_ENVY_TIGHTLY_COUPLED"));
+        assertRuleIds(new CoreFeatureEnvyInspection(),
+            Set.of("SEM_FEATURE_ENVY_MANIPULATE", "SEM_FEATURE_ENVY_TIGHTLY_COUPLED"));
         assertRuleIds(new CoreInitializationInspection(), Set.of(
             "SEM_OVERRIDABLE_METHOD_DURING_CONSTRUCTION",
             "SEM_OVERRIDDEN_METHOD_DURING_CONSTRUCTION"));
-        assertRuleIds(new CoreThisReferenceEscapedObjectConstructionInspection(), Set.of("SEM_THIS_REFERENCE_ESCAPED_OBJECT_CONSTRUCTION"));
+        assertRuleIds(new CoreThisReferenceEscapedObjectConstructionInspection(),
+            Set.of("SEM_THIS_REFERENCE_ESCAPED_OBJECT_CONSTRUCTION"));
         assertRuleIds(new CoreFieldCanBeLocalVariableInspection(), Set.of("SEM_FIELD_CAN_BE_LOCAL_VARIABLE"));
         assertRuleIds(new CoreFunctionalInterfaceInspection(), Set.of("SEM_INTERFACE_SHOULD_BE_FUNCTIONAL"));
-        assertRuleIds(new CoreOptionalGetWithoutIsPresentCheckInspection(), Set.of("SEM_OPTIONAL_GET_WITHOUT_IS_PRESENT_CHECK"));
-        assertRuleIds(new CoreAutoCloseableWithoutTryWithResourcesInspection(), Set.of("SEM_AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES"));
+        assertRuleIds(new CoreOptionalGetWithoutIsPresentCheckInspection(),
+            Set.of("SEM_OPTIONAL_GET_WITHOUT_IS_PRESENT_CHECK"));
+        assertRuleIds(new CoreAutoCloseableWithoutTryWithResourcesInspection(),
+            Set.of("SEM_AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES"));
         assertRuleIds(new CoreInfiniteRecursionInspection(), Set.of("SEM_INFINITE_RECURSION"));
         assertRuleIds(new CoreBigDecimalEqualsInspection(), Set.of("SEM_BIG_DECIMAL_EQUALS"));
-        assertRuleIds(new CoreSerializableClassWithUnconstructableAncestorInspection(), Set.of("SEM_SERIALIZABLE_CLASS_WITH_UNCONSTRUCTABLE_ANCESTOR"));
+        assertRuleIds(new CoreSerializableClassWithUnconstructableAncestorInspection(),
+            Set.of("SEM_SERIALIZABLE_CLASS_WITH_UNCONSTRUCTABLE_ANCESTOR"));
         assertRuleIds(new CoreRedundantInterfaceDeclarationInspection(), Set.of("SEM_REDUNDANT_INTERFACE_DECLARATION"));
     }
 
     @Test
-    void coreNameRuleEmitsUnresolvedNameDiagnostic() {
+    public void coreNameRuleEmitsUnresolvedNameDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreNameResolutionInspection(), """
             class Example {
                 void run() {
@@ -92,7 +271,30 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreImportRuleEmitsUnresolvedImportDiagnostic() {
+    public void coreNameRuleResolvesInheritedUnqualifiedFields() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreNameResolutionInspection(), """
+            class Base {
+                protected String dataKey;
+                protected static String sharedKey;
+            }
+
+            class Child extends Base {
+                String instanceValue() {
+                    return dataKey + sharedKey;
+                }
+
+                static String staticValue() {
+                    return sharedKey;
+                }
+            }
+            """);
+
+        assertFalse(diagnostics.stream().anyMatch(diagnostic -> "SEM_UNRESOLVED_NAME".equals(diagnostic.code())),
+            () -> diagnostics.stream().map(SemanticDiagnostic::message).collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void coreImportRuleEmitsUnresolvedImportDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreImportInspection(), """
             import missing.pkg.Type;
             class Example {}
@@ -102,7 +304,63 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreWildcardImportRuleEmitsDiagnostic() {
+    public void staticImportsResolveMembersFromIndexedProjectSources(@TempDir Path root) throws Exception {
+        Path operations = root.resolve("api/Operations.java");
+        Files.createDirectories(operations.getParent());
+        Files.writeString(operations, """
+            package api;
+            public class Operations {
+                public static final int LIMIT = 3;
+                public static <T> T take(T value) { return value; }
+                public static int take(int first, int second) { return first; }
+                public static void log(String label, int... values) {}
+                public void instance() {}
+                private static void hidden() {}
+                static void internal() {}
+                public static class Nested { static void internal() {} }
+            }
+            """);
+        JavaProjectSemanticIndex index = new JavaProjectSemanticIndexer().build(root);
+        String caller = """
+            package consumer;
+            import static api.Operations.take;
+            import static api.Operations.LIMIT;
+            import static api.Operations.instance;
+            import static api.Operations.hidden;
+            import static api.Operations.internal;
+            import static api.Operations.absent;
+            import static api.Operations.*;
+            class Caller {}
+            """;
+        Path callerPath = root.resolve("consumer/Caller.java");
+        List<String> unresolved = runProvider(new CoreImportInspection(), callerPath, caller, index).stream()
+            .filter(issue -> "SEM_UNRESOLVED_IMPORT".equals(issue.code()))
+            .map(SemanticDiagnostic::message).toList();
+        assertEquals(List.of("Cannot resolve import 'api.Operations.instance'",
+            "Cannot resolve import 'api.Operations.hidden'", "Cannot resolve import 'api.Operations.internal'",
+            "Cannot resolve import 'api.Operations.absent'"), unresolved);
+
+        var context = new JavaRuleContext(callerPath, caller, JavaSemanticAnalyzer.analyzeFacts(caller, index), index);
+        SyntaxNode site = context.syntaxTree().root();
+        assertEquals(1, context.resolveStaticImportedFields("LIMIT", site).size());
+        assertEquals(1, context.resolveStaticImportedMethods("take", site, 1).size());
+        assertEquals(1, context.resolveStaticImportedMethods("take", site, 2).size());
+        assertTrue(context.resolveStaticImportedMethods("take", site, 3).isEmpty());
+        assertTrue(context.resolveStaticImportedMethods("log", site, 0).isEmpty());
+        assertEquals(1, context.resolveStaticImportedMethods("log", site, 3).size());
+        List<SemanticDiagnostic> samePackage = runProvider(new CoreImportInspection(), root.resolve("api/Peer.java"),
+            """
+                package api;
+                import static api.Operations.internal;
+                import static api.Operations.Nested.internal;
+                class Peer {}
+                """, index);
+        assertFalse(samePackage.stream().anyMatch(issue -> "SEM_UNRESOLVED_IMPORT".equals(issue.code())),
+            samePackage::toString);
+    }
+
+    @Test
+    public void coreWildcardImportRuleEmitsDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreWildcardImportInspection(), """
             import java.util.*;
             class Example {}
@@ -112,7 +370,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreEmptyCatchRuleEmitsDiagnostic() {
+    public void coreEmptyCatchRuleEmitsDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreEmptyCatchInspection(), """
             class Example {
                 void run() {
@@ -128,18 +386,37 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void corePublicClassNotNamedAfterFileRuleEmitsDiagnostic() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CorePublicClassNotNamedAfterFileInspection(), Path.of("Example.java"), """
-            public class Wrong {
-            }
-            """);
+    public void corePublicClassNotNamedAfterFileRuleEmitsDiagnostic() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CorePublicClassNotNamedAfterFileInspection(),
+            Path.of("Example.java"), """
+                public class Wrong {
+                }
+                """);
 
         assertTrue(diagnostics.stream().anyMatch(d -> "SEM_PUBLIC_CLASS_NOT_NAMED_AFTER_FILE".equals(d.code())));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("Public class 'Wrong' must be declared in a file named 'Example.java'")));
+        assertTrue(diagnostics.stream().anyMatch(
+            d -> d.message().contains("Public class 'Wrong' must be declared in a file named 'Example.java'")));
     }
 
     @Test
-    void coreLowerCaseClassNameRuleEmitsDiagnostic() {
+    public void corePublicClassNotNamedAfterFileRuleSkipsDocumentsWithoutFileNames() {
+        String source = "public class Wrong {}";
+        var model = JavaSemanticAnalyzer.analyzeFacts(source);
+        for (DocumentUri uri : List.of(
+            DocumentUri.virtual("generated", "/demo/"),
+            DocumentUri.parse("jar:file:///libs/example.jar!/"))) {
+            var context = new JavaRuleContext(uri, source, model);
+            List<SemanticDiagnostic> diagnostics = new ArrayList<>();
+
+            assertDoesNotThrow(() -> JavaInspectionRuleEngine.runRules(
+                new CorePublicClassNotNamedAfterFileInspection(), context, diagnostics::add));
+
+            assertTrue(diagnostics.isEmpty());
+        }
+    }
+
+    @Test
+    public void coreLowerCaseClassNameRuleEmitsDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreLowerCaseClassNameInspection(), """
             class example {
             }
@@ -149,7 +426,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreMethodNamedTODORuleEmitsDiagnostic() {
+    public void coreMethodNamedTODORuleEmitsDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreMethodNamedTODOInspection(), """
             class Example {
                 void TODO() {
@@ -161,7 +438,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreMethodNamedUnderscoreRuleEmitsDiagnostic() {
+    public void coreMethodNamedUnderscoreRuleEmitsDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreMethodNamedUnderscoreInspection(), """
             class Example {
                 void _() {
@@ -173,7 +450,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreEmptySynchronizedRuleEmitsDiagnostic() {
+    public void coreEmptySynchronizedRuleEmitsDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreEmptySynchronizedInspection(), """
             class Example {
                 void run() {
@@ -187,7 +464,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreEmptySwitchRuleEmitsDiagnostic() {
+    public void coreEmptySwitchRuleEmitsDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreEmptySwitchInspection(), """
             class Example {
                 void run(int value) {
@@ -201,7 +478,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreUselessDefaultInSwitchRuleEmitsDiagnostic() {
+    public void coreUselessDefaultInSwitchRuleEmitsDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreUselessDefaultInSwitchInspection(), """
             class Example {
                 void run(int value) {
@@ -217,7 +494,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFallthroughCaseInSwitchRuleEmitsDiagnosticForPlainFallthrough() {
+    public void coreFallthroughCaseInSwitchRuleEmitsDiagnosticForPlainFallthrough() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFallthroughCaseInSwitchInspection(), """
             class Example {
                 void run(int value) {
@@ -236,7 +513,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFallthroughCaseInSwitchRuleDoesNotEmitDiagnosticForStackedLabels() {
+    public void coreFallthroughCaseInSwitchRuleDoesNotEmitDiagnosticForStackedLabels() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFallthroughCaseInSwitchInspection(), """
             class Example {
                 void run(int value) {
@@ -256,7 +533,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFallthroughCaseInSwitchRuleDoesNotEmitDiagnosticWhenCaseBreaks() {
+    public void coreFallthroughCaseInSwitchRuleDoesNotEmitDiagnosticWhenCaseBreaks() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFallthroughCaseInSwitchInspection(), """
             class Example {
                 void run(int value) {
@@ -276,7 +553,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFallthroughCaseInSwitchRuleDoesNotEmitDiagnosticWhenCaseReturns() {
+    public void coreFallthroughCaseInSwitchRuleDoesNotEmitDiagnosticWhenCaseReturns() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFallthroughCaseInSwitchInspection(), """
             class Example {
                 int run(int value) {
@@ -296,7 +573,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFallthroughCaseInSwitchRuleDoesNotEmitDiagnosticWhenCaseThrows() {
+    public void coreFallthroughCaseInSwitchRuleDoesNotEmitDiagnosticWhenCaseThrows() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFallthroughCaseInSwitchInspection(), """
             class Example {
                 void run(int value) {
@@ -315,7 +592,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFallthroughCaseInSwitchRuleDoesNotEmitDiagnosticForArrowSwitchRules() {
+    public void coreFallthroughCaseInSwitchRuleDoesNotEmitDiagnosticForArrowSwitchRules() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFallthroughCaseInSwitchInspection(), """
             class Example {
                 void run(int value) {
@@ -332,7 +609,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFallthroughCaseInSwitchRuleEmitsDiagnosticWhenOnlySomePathsBreak() {
+    public void coreFallthroughCaseInSwitchRuleEmitsDiagnosticWhenOnlySomePathsBreak() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFallthroughCaseInSwitchInspection(), """
             class Example {
                 void run(int value, boolean stop) {
@@ -354,7 +631,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFallthroughCaseInSwitchRuleEmitsDiagnosticForFallthroughIntoDefault() {
+    public void coreFallthroughCaseInSwitchRuleEmitsDiagnosticForFallthroughIntoDefault() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFallthroughCaseInSwitchInspection(), """
             class Example {
                 void run(int value) {
@@ -372,7 +649,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFallthroughCaseInSwitchRuleDoesNotEmitDiagnosticForLastCaseWithoutFollowingRule() {
+    public void coreFallthroughCaseInSwitchRuleDoesNotEmitDiagnosticForLastCaseWithoutFollowingRule() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFallthroughCaseInSwitchInspection(), """
             class Example {
                 void run(int value) {
@@ -388,7 +665,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreSingleLetterFieldNameRuleEmitsDiagnostic() {
+    public void coreSingleLetterFieldNameRuleEmitsDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreSingleLetterFieldNameInspection(), """
             class Example {
                 int x;
@@ -399,7 +676,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFieldNameSameAsClassRuleEmitsDiagnostic() {
+    public void coreFieldNameSameAsClassRuleEmitsDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFieldNameSameAsClassInspection(), """
             class Example {
                 int Example;
@@ -410,19 +687,39 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreParameterNamedUnderscoreRuleEmitsDiagnostic() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreParameterNamedUnderscoreInspection(), """
+    public void underscoreIsRejectedInMethodAndConstructorParameterLists() {
+        String source = """
             class Example {
+                Example(long _) {}
                 void run(int _) {
                 }
             }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_PARAMETER_NAME_UNDERSCORE".equals(d.code())));
+            """;
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreParameterNamedUnderscoreInspection(), source);
+        assertEquals(List.of("long _", "int _"), diagnostics.stream()
+            .filter(diagnostic -> "SEM_PARAMETER_NAME_UNDERSCORE".equals(diagnostic.code()))
+            .map(diagnostic -> source.substring(diagnostic.startOffset(), diagnostic.endOffset()).strip())
+            .toList());
     }
 
     @Test
-    void coreUnreachableCodeRuleEmitsDiagnosticAfterReturn() {
+    public void unnamedCatchLambdaAndLoopVariablesAreAllowed() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreParameterNamedUnderscoreInspection(), """
+            class Example {
+                void run(java.util.List<String> values) {
+                    try {
+                        values.forEach((String _) -> {});
+                        values.forEach(_ -> {});
+                        for (String _ : values) {}
+                    } catch (IllegalArgumentException | IllegalStateException _) {}
+                }
+            }
+            """);
+        assertTrue(diagnostics.isEmpty(), diagnostics::toString);
+    }
+
+    @Test
+    public void coreUnreachableCodeRuleEmitsDiagnosticAfterReturn() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreUnreachableCodeInspection(), """
             class Example {
                 void run() {
@@ -436,7 +733,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreUnreachableCodeRuleEmitsDiagnosticAfterThrow() {
+    public void coreUnreachableCodeRuleEmitsDiagnosticAfterThrow() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreUnreachableCodeInspection(), """
             class Example {
                 void run() {
@@ -450,7 +747,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreUnreachableCodeRuleEmitsDiagnosticWhenBothIfBranchesExit() {
+    public void coreUnreachableCodeRuleEmitsDiagnosticWhenBothIfBranchesExit() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreUnreachableCodeInspection(), """
             class Example {
                 void run(boolean flag) {
@@ -468,7 +765,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreUnreachableCodeRuleDoesNotEmitDiagnosticWhenOnlyOneIfBranchExits() {
+    public void coreUnreachableCodeRuleDoesNotEmitDiagnosticWhenOnlyOneIfBranchExits() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreUnreachableCodeInspection(), """
             class Example {
                 void run(boolean flag) {
@@ -484,7 +781,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreUnreachableCodeRuleDoesNotEmitDiagnosticAfterWhileLoopThatMayNotRun() {
+    public void coreUnreachableCodeRuleDoesNotEmitDiagnosticAfterWhileLoopThatMayNotRun() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreUnreachableCodeInspection(), """
             class Example {
                 void run(boolean flag) {
@@ -500,7 +797,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreUnreachableCodeRuleDoesNotEmitDiagnosticAfterForLoopThatMayNotRun() {
+    public void coreUnreachableCodeRuleDoesNotEmitDiagnosticAfterForLoopThatMayNotRun() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreUnreachableCodeInspection(), """
             class Example {
                 void run(boolean flag) {
@@ -516,7 +813,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreUnreachableCodeRuleEmitsDiagnosticAfterBreakInsideSwitchRule() {
+    public void coreUnreachableCodeRuleEmitsDiagnosticAfterBreakInsideSwitchRule() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreUnreachableCodeInspection(), """
             class Example {
                 void run(int value) {
@@ -535,7 +832,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreUnreachableCodeRuleDoesNotEmitDiagnosticAfterSwitchStatement() {
+    public void coreUnreachableCodeRuleDoesNotEmitDiagnosticAfterSwitchStatement() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreUnreachableCodeInspection(), """
             class Example {
                 void run(int value) {
@@ -554,98 +851,112 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreAssertionRuleEmitsDiagnosticForPublicMethod() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAssertionCanBeReplacedWithIfStatementInspection(), """
-            class Example {
-                public void run(int value) {
-                    assert value > 0;
+    public void coreAssertionRuleEmitsDiagnosticForPublicMethod() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAssertionCanBeReplacedWithIfStatementInspection(),
+            """
+                class Example {
+                    public void run(int value) {
+                        assert value > 0;
+                    }
                 }
-            }
-            """);
+                """);
 
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT".equals(d.code())));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> "SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT".equals(d.code())));
     }
 
     @Test
-    void coreAssertionRuleEmitsDiagnosticWhenMessagePresent() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAssertionCanBeReplacedWithIfStatementInspection(), """
-            class Example {
-                private void validate(int value) {
-                    assert value > 0 : "value must be positive";
+    public void coreAssertionRuleEmitsDiagnosticWhenMessagePresent() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAssertionCanBeReplacedWithIfStatementInspection(),
+            """
+                class Example {
+                    private void validate(int value) {
+                        assert value > 0 : "value must be positive";
+                    }
                 }
-            }
-            """);
+                """);
 
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT".equals(d.code())));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> "SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT".equals(d.code())));
     }
 
     @Test
-    void coreAssertionRuleEmitsDiagnosticForProtectedMethod() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAssertionCanBeReplacedWithIfStatementInspection(), """
-            class Example {
-                protected void run(int value) {
-                    assert value > 0;
+    public void coreAssertionRuleEmitsDiagnosticForProtectedMethod() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAssertionCanBeReplacedWithIfStatementInspection(),
+            """
+                class Example {
+                    protected void run(int value) {
+                        assert value > 0;
+                    }
                 }
-            }
-            """);
+                """);
 
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT".equals(d.code())));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> "SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT".equals(d.code())));
     }
 
     @Test
-    void coreAssertionRuleEmitsDiagnosticForInterfaceMethod() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAssertionCanBeReplacedWithIfStatementInspection(), """
-            interface Example {
-                default void run(int value) {
-                    assert value > 0;
+    public void coreAssertionRuleEmitsDiagnosticForInterfaceMethod() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAssertionCanBeReplacedWithIfStatementInspection(),
+            """
+                interface Example {
+                    default void run(int value) {
+                        assert value > 0;
+                    }
                 }
-            }
-            """);
+                """);
 
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT".equals(d.code())));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> "SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT".equals(d.code())));
     }
 
     @Test
-    void coreAssertionRuleEmitsDiagnosticForPublicConstructor() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAssertionCanBeReplacedWithIfStatementInspection(), """
-            class Example {
-                public Example(int value) {
-                    assert value > 0;
+    public void coreAssertionRuleEmitsDiagnosticForPublicConstructor() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAssertionCanBeReplacedWithIfStatementInspection(),
+            """
+                class Example {
+                    public Example(int value) {
+                        assert value > 0;
+                    }
                 }
-            }
-            """);
+                """);
 
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT".equals(d.code())));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> "SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT".equals(d.code())));
     }
 
     @Test
-    void coreAssertionRuleDoesNotEmitDiagnosticForPrivateHelperWithoutMessage() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAssertionCanBeReplacedWithIfStatementInspection(), """
-            class Example {
-                private void validate(int value) {
-                    assert value > 0;
+    public void coreAssertionRuleDoesNotEmitDiagnosticForPrivateHelperWithoutMessage() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAssertionCanBeReplacedWithIfStatementInspection(),
+            """
+                class Example {
+                    private void validate(int value) {
+                        assert value > 0;
+                    }
                 }
-            }
-            """);
+                """);
 
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT".equals(d.code())));
+        assertFalse(
+            diagnostics.stream().anyMatch(d -> "SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT".equals(d.code())));
     }
 
     @Test
-    void coreAssertionRuleDoesNotEmitDiagnosticForPackagePrivateMethodWithoutMessage() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAssertionCanBeReplacedWithIfStatementInspection(), """
-            class Example {
-                void validate(int value) {
-                    assert value > 0;
+    public void coreAssertionRuleDoesNotEmitDiagnosticForPackagePrivateMethodWithoutMessage() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAssertionCanBeReplacedWithIfStatementInspection(),
+            """
+                class Example {
+                    void validate(int value) {
+                        assert value > 0;
+                    }
                 }
-            }
-            """);
+                """);
 
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT".equals(d.code())));
+        assertFalse(
+            diagnostics.stream().anyMatch(d -> "SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT".equals(d.code())));
     }
 
     @Test
-    void coreAssertionSideEffectRuleEmitsDiagnosticForAssignmentInCondition() {
+    public void coreAssertionSideEffectRuleEmitsDiagnosticForAssignmentInCondition() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreAssertionWithSideEffectsInspection(), """
             class Example {
                 void run() {
@@ -659,7 +970,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreAssertionSideEffectRuleEmitsDiagnosticForMutatingMethodCall() {
+    public void coreAssertionSideEffectRuleEmitsDiagnosticForMutatingMethodCall() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreAssertionWithSideEffectsInspection(), """
             class Example {
                 private int counter;
@@ -679,7 +990,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreCallRuleEmitsUnresolvedCallDiagnostic() {
+    public void coreCallRuleEmitsUnresolvedCallDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreCallResolutionInspection(), """
             class Example {
                 void run() {
@@ -692,128 +1003,31 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreNegativeHexIntInLongContextRuleEmitsDiagnosticForParenthesizedAndNestedLongContexts() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreNegativeHexIntInLongContextInspection(), """
-            class Example {
-                long parenthesized = (0x8000_0000);
+    public void coreCallRuleReportsMissingMethodsOnlyOnKnownReceiverTypes() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCallResolutionInspection(), """
+            import com.example.missing.Logger;
+            import com.example.missing.Block;
 
-                long nested = 1 + (0x8000_0000);
-            }
-            """);
+            class Example extends Block {
+                private static final Logger LOGGER = null;
 
-        long count = diagnostics.stream()
-            .filter(d -> "SEM_NEGATIVE_HEX_INT_IN_LONG_CONTEXT".equals(d.code()))
-            .count();
-        assertEquals(2L, count);
-    }
-
-    @Test
-    void coreNegativeHexIntInLongContextRuleEmitsDiagnosticForJdkMethodInvocationArgument() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreNegativeHexIntInLongContextInspection(), """
-            class Example {
-                long run() {
-                    return Long.max(0x8000_0000, 1L);
+                void run(String text) {
+                    LOGGER.info("loaded");
+                    Identifier.fromNamespaceAndPath("mod", "path");
+                    inheritedFromMissingSuper();
+                    text.missingOnString();
                 }
             }
             """);
 
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_NEGATIVE_HEX_INT_IN_LONG_CONTEXT".equals(d.code())));
+        List<String> unresolved = diagnostics.stream().filter(d -> "SEM_UNRESOLVED_CALL".equals(d.code()))
+            .map(SemanticDiagnostic::message).toList();
+        assertEquals(1, unresolved.size(), unresolved.toString());
+        assertTrue(unresolved.getFirst().contains("missingOnString"), unresolved.toString());
     }
 
     @Test
-    void coreNegativeHexIntInLongContextRuleEmitsDiagnosticForFieldInitializer() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreNegativeHexIntInLongContextInspection(), """
-            class Example {
-                long field = 0x8000_0000;
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_NEGATIVE_HEX_INT_IN_LONG_CONTEXT".equals(d.code())));
-    }
-
-    @Test
-    void coreNegativeHexIntInLongContextRuleEmitsDiagnosticForArrayInitializer() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreNegativeHexIntInLongContextInspection(), """
-            class Example {
-                long[] values = { 0x8000_0000 };
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_NEGATIVE_HEX_INT_IN_LONG_CONTEXT".equals(d.code())));
-    }
-
-    @Test
-    void coreNegativeHexIntInLongContextRuleEmitsDiagnosticForConditionalArm() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreNegativeHexIntInLongContextInspection(), """
-            class Example {
-                long conditional(boolean flag) {
-                    return flag ? 0x8000_0000 : 1L;
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_NEGATIVE_HEX_INT_IN_LONG_CONTEXT".equals(d.code())));
-    }
-
-    @Test
-    void coreNegativeHexIntInLongContextRuleEmitsDiagnosticForCastContext() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreNegativeHexIntInLongContextInspection(), """
-            class Example {
-                long casted() {
-                    return (long) 0x8000_0000;
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_NEGATIVE_HEX_INT_IN_LONG_CONTEXT".equals(d.code())));
-    }
-
-    @Test
-    void coreNegativeHexIntInLongContextRuleDoesNotEmitForDecimalLongLiteral() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreNegativeHexIntInLongContextInspection(), """
-            class Example {
-                long value = 2147483648L;
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_NEGATIVE_HEX_INT_IN_LONG_CONTEXT".equals(d.code())));
-    }
-
-    @Test
-    void coreNegativeHexIntInLongContextRuleDoesNotEmitForHexLiteralWithLongSuffix() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreNegativeHexIntInLongContextInspection(), """
-            class Example {
-                long value = 0x8000_0000L;
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_NEGATIVE_HEX_INT_IN_LONG_CONTEXT".equals(d.code())));
-    }
-
-    @Test
-    void coreNegativeHexIntInLongContextRuleDoesNotEmitForNonNegativeHexInt() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreNegativeHexIntInLongContextInspection(), """
-            class Example {
-                long value = 0x7FFF_FFFF;
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_NEGATIVE_HEX_INT_IN_LONG_CONTEXT".equals(d.code())));
-    }
-
-    @Test
-    void coreNegativeHexIntInLongContextRuleDoesNotEmitForOutOfRangeHexLiteral() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreNegativeHexIntInLongContextInspection(), """
-            class Example {
-                long value = 0x1_0000_0000;
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_NEGATIVE_HEX_INT_IN_LONG_CONTEXT".equals(d.code())));
-    }
-
-    @Test
-    void coreMemberRuleEmitsUnresolvedMemberDiagnostic() {
+    public void coreMemberRuleEmitsUnresolvedMemberDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreMemberResolutionInspection(), """
             class Example {
                 void run(String text) {
@@ -826,7 +1040,66 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreAccessibilityRuleEmitsInaccessibleTypeDiagnostic() {
+    public void unresolvedReceiversAndSupertypesOnlyReportTheUnderlyingErrors() {
+        String source = """
+            import missing.MissingLaunchApi;
+            interface Child extends MissingLaunchApi {}
+            class Wrong {}
+            class Example implements MissingLaunchApi, Wrong {
+                void read(MissingLaunchApi value, String text) {
+                    int a = MissingLaunchApi.FIRST;
+                    int b = value.second;
+                    int c = text.missing.next;
+                }
+            }
+            """;
+        List<SemanticDiagnostic> diagnostics = runProviders(
+            List.of(new CoreInheritanceInspection(), new CoreMemberResolutionInspection(),
+                new CoreNameResolutionInspection(), new CoreTypeResolutionInspection(), new CoreImportInspection()),
+            Path.of("Example.java"), source, JavaJdkSymbolIndex.fromCurrentRuntime());
+        assertEquals(List.of("Invalid inheritance: type cannot implement non-interface 'Wrong'"), diagnostics.stream()
+            .filter(issue -> issue.code().equals("SEM_INVALID_INHERITANCE")).map(SemanticDiagnostic::message).toList());
+        assertEquals(List.of("Cannot resolve member 'missing'"), diagnostics.stream()
+            .filter(issue -> issue.code().equals("SEM_UNRESOLVED_MEMBER")).map(SemanticDiagnostic::message).toList());
+        assertTrue(diagnostics.stream().anyMatch(issue -> issue.code().equals("SEM_UNRESOLVED_NAME")
+            && issue.message().contains("MissingLaunchApi")));
+        assertTrue(diagnostics.stream().anyMatch(issue -> issue.code().equals("SEM_UNRESOLVED_TYPE")
+            && issue.message().contains("MissingLaunchApi")));
+        assertTrue(diagnostics.stream().anyMatch(issue -> issue.code().equals("SEM_UNRESOLVED_IMPORT")));
+    }
+
+    @Test
+    public void coreMemberRuleResolvesQualifiedEnclosingInstanceFields() {
+        String source = """
+            class Outer {
+                private int value;
+
+                class Inner {
+                    int read() {
+                        return Outer.this.value;
+                    }
+                }
+            }
+            """;
+        var model = JavaSemanticAnalyzer.analyzeFacts(source);
+        var context = new JavaRuleContext(Path.of("Example.java"), source, model);
+        List<String> expressions = new ArrayList<>();
+        context.traverse(node -> {
+            if (node.kind().id().contains("EXPRESSION") && node.start() <= node.end()) {
+                expressions.add(node.kind().id() + " " + source.substring(node.start(), node.end()) + " -> "
+                    + context.resolvedSymbol(node).map(Object::toString).orElse("<none>"));
+            }
+        });
+
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreMemberResolutionInspection(), source);
+
+        assertFalse(diagnostics.stream().anyMatch(diagnostic -> "SEM_UNRESOLVED_MEMBER".equals(diagnostic.code())),
+            () -> diagnostics.stream().map(SemanticDiagnostic::message).collect(Collectors.joining("\n"))
+                + "\n" + String.join("\n", expressions));
+    }
+
+    @Test
+    public void coreAccessibilityRuleEmitsInaccessibleTypeDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreAccessibilityInspection(), """
             class Owner {
                 private static class Hidden {
@@ -842,7 +1115,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreAccessibilityRuleEmitsInaccessibleMemberAndCallDiagnostics() {
+    public void coreAccessibilityRuleEmitsInaccessibleMemberAndCallDiagnostics() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreAccessibilityInspection(), """
             class Secret {
                 private int value;
@@ -868,7 +1141,46 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreAccessibilityRuleEmitsProtectedCallDiagnosticOutsideSubclass() {
+    public void coreAccessibilityRuleAllowsPrivateAccessWithinTheSameTopLevelNest() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAccessibilityInspection(), """
+            class Outer {
+                static class Data {
+                    private String label;
+                    private Data() {}
+                }
+
+                String read(Data data) {
+                    Data created = new Data();
+                    return data.label + created.label;
+                }
+            }
+            """);
+
+        assertFalse(diagnostics.stream().anyMatch(diagnostic -> "SEM_INACCESSIBLE_MEMBER".equals(diagnostic.code())
+            || "SEM_INACCESSIBLE_CALL".equals(diagnostic.code())),
+            () -> diagnostics.stream().map(SemanticDiagnostic::message).collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void coreAccessibilityRuleAllowsProtectedAnonymousConstructorsAndAccessibleOverloads() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAccessibilityInspection(), """
+            class Example {
+                Object visitor() {
+                    return new java.nio.file.SimpleFileVisitor<>() {};
+                }
+
+                AssertionError error() {
+                    return new AssertionError("message");
+                }
+            }
+            """);
+
+        assertFalse(diagnostics.stream().anyMatch(diagnostic -> "SEM_INACCESSIBLE_CALL".equals(diagnostic.code())),
+            () -> diagnostics.stream().map(SemanticDiagnostic::message).collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void coreAccessibilityRuleEmitsProtectedCallDiagnosticOutsideSubclass() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreAccessibilityInspection(), """
             class Example {
                 Object run(Thread thread) throws CloneNotSupportedException {
@@ -881,7 +1193,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreInheritanceRuleEmitsInvalidInheritanceDiagnostic() {
+    public void coreInheritanceRuleEmitsInvalidInheritanceDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreInheritanceInspection(), """
             interface Worker {
             }
@@ -897,7 +1209,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreInheritanceRuleEmitsMissingImplementationDiagnostic() {
+    public void coreInheritanceRuleEmitsMissingImplementationDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreInheritanceInspection(), """
             interface Worker {
                 void run();
@@ -911,7 +1223,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreInheritanceRuleEmitsInvalidOverrideDiagnostic() {
+    public void coreInheritanceRuleEmitsInvalidOverrideDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreInheritanceInspection(), """
             class Parent {
                 public final Object run() {
@@ -930,7 +1242,110 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreInheritanceRuleEmitsInvalidOverrideDiagnosticForBroaderCheckedException() {
+    public void overridesAdaptMethodVariablesAcrossCompiledSupertypes(@TempDir Path root) throws Exception {
+        Path api = root.resolve("Parent.java");
+        Files.writeString(api, """
+            package api;
+            public interface Parent<T> {
+                <T extends Number> T read(Class<T> key);
+                <A, B> A choose(Class<A> key, Class<B> other);
+                <A extends Number> A bounded();
+            }
+            """);
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null,
+            "-proc:none", "-d", root.toString(), api.toString()));
+        var index = new CompositeJavaSymbolIndex(List.of(JavaLibrarySymbolIndex.build(List.of(root)),
+            JavaJdkSymbolIndex.fromCurrentRuntime()));
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInheritanceInspection(), root.resolve("Child.java"),
+            """
+                import api.Parent;
+                abstract class Child implements Parent<String> {
+                    public abstract <V extends Number> V read(Class<V> key);
+                    public abstract <X, Y> Y choose(Class<X> key, Class<Y> other);
+                    public abstract <V extends CharSequence> V bounded();
+                }
+                """, index).stream().filter(d -> d.code().equals("SEM_INVALID_OVERRIDE")).toList();
+        assertEquals(Set.of("Invalid override for 'choose'", "Invalid override for 'bounded'"),
+            diagnostics.stream().map(SemanticDiagnostic::message).collect(Collectors.toSet()));
+    }
+
+    @Test
+    public void overrideReturnsUseClassBoundsAfterSpecializingCompiledSupertypes(@TempDir Path root) throws Exception {
+        Path parent = root.resolve("Reference.java");
+        Files.writeString(parent, """
+            package api;
+            public abstract class Reference<R> { public abstract R value(); }
+            """);
+        Path holder = root.resolve("Holder.java");
+        String holderSource = """
+            package api;
+            public abstract class Holder<R, T extends R> extends Reference<R> {
+                @Override public abstract T value();
+            }
+            """;
+        Files.writeString(holder, holderSource);
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null,
+            "-proc:none", "-d", root.toString(), parent.toString(), holder.toString()));
+        var index = new CompositeJavaSymbolIndex(List.of(JavaLibrarySymbolIndex.build(List.of(root)),
+            JavaJdkSymbolIndex.fromCurrentRuntime()));
+
+        List<SemanticDiagnostic> direct = runProvider(new CoreInheritanceInspection(), holder, holderSource, index);
+        assertFalse(direct.stream().anyMatch(issue -> issue.code().equals("SEM_INVALID_OVERRIDE")), direct::toString);
+        List<SemanticDiagnostic> subclasses = runProvider(new CoreInheritanceInspection(),
+            root.resolve("Children.java"), """
+                import api.Holder;
+                abstract class Numbers<N extends Number> extends Holder<Number, N> {}
+                abstract class Texts<B extends CharSequence, S extends B> extends Holder<CharSequence, S> {}
+                """, index);
+        assertFalse(subclasses.stream().anyMatch(issue -> issue.code().equals("SEM_INVALID_OVERRIDE")),
+            subclasses::toString);
+
+        List<SemanticDiagnostic> invalid = runProvider(new CoreInheritanceInspection(), root.resolve("Invalid.java"),
+            """
+                import api.Reference;
+                abstract class Wrong<R, S> extends Reference<R> {
+                    @Override public abstract S value();
+                }
+                abstract class Primitive { abstract int count(); abstract int[] counts(); }
+                abstract class Boxed<T extends Integer> extends Primitive {
+                    abstract T count();
+                    abstract T[] counts();
+                }
+                """, index);
+        assertEquals(
+            List.of("Invalid override for 'value'", "Invalid override for 'count'", "Invalid override for 'counts'"),
+            invalid.stream()
+                .filter(issue -> issue.code().equals("SEM_INVALID_OVERRIDE")).map(SemanticDiagnostic::message)
+                .toList());
+    }
+
+    @Test
+    public void covariantOverrideReconcilesMultipleInheritedReturns(@TempDir Path root) throws Exception {
+        Path api = root.resolve("Both.java");
+        Files.writeString(api, """
+            package api;
+            interface Left { Left copy(); }
+            interface Right { Right copy(); }
+            public interface Both extends Left, Right { Both copy(); }
+            """);
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null,
+            "-proc:none", "-d", root.toString(), api.toString()));
+        var index = JavaLibrarySymbolIndex.build(List.of(root));
+        String source = """
+            import api.Both;
+            abstract class Child implements Both {}
+            """;
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInheritanceInspection(), root.resolve("Child.java"),
+            source, index);
+        assertFalse(diagnostics.stream().anyMatch(d -> d.code().equals("SEM_INVALID_OVERRIDE")), diagnostics::toString);
+        var context = new JavaRuleContext(root.resolve("Child.java"), source,
+            JavaSemanticAnalyzer.analyzeFacts(source, index), index);
+        assertEquals(1, context.inheritedMethodDescriptors("Child").stream()
+            .filter(method -> method.ownerQualifiedName().equals("api.Both") && method.name().equals("copy")).count());
+    }
+
+    @Test
+    public void coreInheritanceRuleEmitsInvalidOverrideDiagnosticForBroaderCheckedException() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreInheritanceInspection(), """
             class Parent {
                 void run() throws java.io.IOException {
@@ -947,7 +1362,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreInheritanceRuleEmitsInvalidOverrideDiagnosticForConflictingInheritedMethods() {
+    public void coreInheritanceRuleEmitsInvalidOverrideDiagnosticForConflictingInheritedMethods() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreInheritanceInspection(), """
             interface Left {
                 Number value();
@@ -961,61 +1376,60 @@ class CoreInspectionRulesTest {
             }
             """);
 
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_INVALID_OVERRIDE".equals(d.code()) && d.message().contains("value")));
+        assertTrue(diagnostics.stream()
+            .anyMatch(d -> "SEM_INVALID_OVERRIDE".equals(d.code()) && d.message().contains("value")));
     }
 
     @Test
-    void coreInheritanceRuleEmitsInterfaceObjectMethodClashDiagnosticForPrimitiveCloneReturnType() {
+    public void coreInheritanceRuleEmitsInterfaceObjectMethodClashDiagnosticForPrimitiveCloneReturnType() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreInheritanceInspection(), """
             interface BadClone {
                 double clone();
             }
             """);
 
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_INTERFACE_METHOD_CLASHES_WITH_OBJECT_METHOD".equals(d.code())
-                && d.message().contains("clone()")));
+        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_INTERFACE_METHOD_CLASHES_WITH_OBJECT_METHOD".equals(d.code())
+            && d.message().contains("clone()")));
     }
 
     @Test
-    void coreInheritanceRuleDoesNotEmitInterfaceObjectMethodClashDiagnosticForCovariantCloneReturnType() {
+    public void coreInheritanceRuleDoesNotEmitInterfaceObjectMethodClashDiagnosticForCovariantCloneReturnType() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreInheritanceInspection(), """
             interface GoodClone {
                 String clone();
             }
             """);
 
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_INTERFACE_METHOD_CLASHES_WITH_OBJECT_METHOD".equals(d.code())));
+        assertFalse(
+            diagnostics.stream().anyMatch(d -> "SEM_INTERFACE_METHOD_CLASHES_WITH_OBJECT_METHOD".equals(d.code())));
     }
 
     @Test
-    void coreInheritanceRuleEmitsInterfaceObjectMethodClashDiagnosticForNonVoidFinalize() {
+    public void coreInheritanceRuleEmitsInterfaceObjectMethodClashDiagnosticForNonVoidFinalize() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreInheritanceInspection(), """
             interface BadFinalize {
                 int finalize();
             }
             """);
 
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_INTERFACE_METHOD_CLASHES_WITH_OBJECT_METHOD".equals(d.code())
-                && d.message().contains("finalize()")));
+        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_INTERFACE_METHOD_CLASHES_WITH_OBJECT_METHOD".equals(d.code())
+            && d.message().contains("finalize()")));
     }
 
     @Test
-    void coreInheritanceRuleDoesNotEmitInterfaceObjectMethodClashDiagnosticForVoidFinalize() {
+    public void coreInheritanceRuleDoesNotEmitInterfaceObjectMethodClashDiagnosticForVoidFinalize() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreInheritanceInspection(), """
             interface GoodFinalize {
                 void finalize();
             }
             """);
 
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_INTERFACE_METHOD_CLASHES_WITH_OBJECT_METHOD".equals(d.code())));
+        assertFalse(
+            diagnostics.stream().anyMatch(d -> "SEM_INTERFACE_METHOD_CLASHES_WITH_OBJECT_METHOD".equals(d.code())));
     }
 
     @Test
-    void coreOverlyStrongTypeCastRuleEmitsDiagnosticWhenSupertypeMethodIsSufficient() {
+    public void coreOverlyStrongTypeCastRuleEmitsDiagnosticWhenSupertypeMethodIsSufficient() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreOverlyStrongTypeCastInspection(), """
             import java.util.ArrayList;
 
@@ -1026,14 +1440,13 @@ class CoreInspectionRulesTest {
             }
             """);
 
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_OVERLY_STRONG_TYPE_CAST".equals(d.code())
-                && d.message().contains("ArrayList")
-                && d.message().contains("List")));
+        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_OVERLY_STRONG_TYPE_CAST".equals(d.code())
+            && d.message().contains("ArrayList")
+            && d.message().contains("List")));
     }
 
     @Test
-    void coreOverlyStrongTypeCastRuleDoesNotEmitDiagnosticWhenSubtypeMethodIsRequired() {
+    public void coreOverlyStrongTypeCastRuleDoesNotEmitDiagnosticWhenSubtypeMethodIsRequired() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreOverlyStrongTypeCastInspection(), """
             import java.util.ArrayList;
 
@@ -1044,12 +1457,11 @@ class CoreInspectionRulesTest {
             }
             """);
 
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_OVERLY_STRONG_TYPE_CAST".equals(d.code())));
+        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_OVERLY_STRONG_TYPE_CAST".equals(d.code())));
     }
 
     @Test
-    void coreInheritanceRuleEmitsPublicMethodNotExposedByInterfaceDiagnostic() {
+    public void coreInheritanceRuleEmitsPublicMethodNotExposedByInterfaceDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreInheritanceInspection(), """
             interface Worker {
                 void run();
@@ -1064,13 +1476,12 @@ class CoreInspectionRulesTest {
             }
             """);
 
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_PUBLIC_METHOD_NOT_EXPOSED_BY_INTERFACE".equals(d.code())
-                && d.message().contains("reset()")));
+        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_PUBLIC_METHOD_NOT_EXPOSED_BY_INTERFACE".equals(d.code())
+            && d.message().contains("reset()")));
     }
 
     @Test
-    void coreInheritanceRuleDoesNotEmitPublicMethodNotExposedByInterfaceDiagnosticForInterfaceMethod() {
+    public void coreInheritanceRuleDoesNotEmitPublicMethodNotExposedByInterfaceDiagnosticForInterfaceMethod() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreInheritanceInspection(), """
             interface Worker {
                 void run();
@@ -1086,12 +1497,11 @@ class CoreInspectionRulesTest {
             }
             """);
 
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_PUBLIC_METHOD_NOT_EXPOSED_BY_INTERFACE".equals(d.code())));
+        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_PUBLIC_METHOD_NOT_EXPOSED_BY_INTERFACE".equals(d.code())));
     }
 
     @Test
-    void coreInheritanceRuleDoesNotEmitPublicMethodNotExposedByInterfaceDiagnosticForClassWithNonObjectSuperclass() {
+    public void coreInheritanceRuleDoesNotEmitPublicMethodNotExposedByInterfaceDiagnosticForClassWithNonObjectSuperclass() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreInheritanceInspection(), """
             class BaseWorker {
                 public void reset() {
@@ -1111,398 +1521,79 @@ class CoreInspectionRulesTest {
             }
             """);
 
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_PUBLIC_METHOD_NOT_EXPOSED_BY_INTERFACE".equals(d.code())));
+        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_PUBLIC_METHOD_NOT_EXPOSED_BY_INTERFACE".equals(d.code())));
     }
 
     @Test
-    void coreCastConflictingWithInstanceofRuleEmitsDiagnosticForIncompatibleCastInPositiveBranch() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj) {
-                    if (obj instanceof String) {
-                        Integer value = (Integer) obj;
-                    }
+    public void coreModifierRuleRejectsMemberOnlyModifiersOnTypes() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreModifierInspection(), """
+            public synchronized class First {}
+            transient volatile class Second {}
+            native interface Third {}
+            """);
+
+        assertEquals(4, diagnostics.size(), diagnostics::toString);
+        assertEquals(Set.of("synchronized", "transient", "volatile", "native").stream()
+            .map(modifier -> "Illegal modifier usage: '" + modifier + "' is not allowed on type declarations")
+            .collect(Collectors.toSet()),
+            diagnostics.stream().map(SemanticDiagnostic::message).collect(Collectors.toSet()));
+    }
+
+    @Test
+    public void coreModifierRuleAllowsExplicitFinalRecords() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreModifierInspection(), """
+            final record TopLevel(int value) {
+            }
+
+            class Host {
+                private static final record Nested(String value) {
+                }
+            }
+
+            interface Contract {
+                final record Member(int value) {
                 }
             }
             """);
 
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())
-                && d.message().contains("Integer")
-                && d.message().contains("String")));
+        assertTrue(diagnostics.isEmpty(), () -> diagnostics.toString());
     }
 
     @Test
-    void coreCastConflictingWithInstanceofRuleDoesNotEmitDiagnosticForCompatibleSubtypeCast() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj) {
-                    if (obj instanceof CharSequence) {
-                        String value = (String) obj;
-                    }
-                }
-            }
+    public void coreModifierRuleStillRejectsExplicitFinalEnumsInterfacesAndAnnotations() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreModifierInspection(), """
+            final enum Mode { ON }
+            final interface Contract {}
+            final @interface Flag {}
             """);
 
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())));
+        assertEquals(3, diagnostics.size());
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> d.message().contains("'final' is not allowed on enum declarations")));
+        assertTrue(diagnostics.stream()
+            .anyMatch(d -> d.message().contains("'final' is not allowed on interface declarations")));
+        assertTrue(diagnostics.stream()
+            .anyMatch(d -> d.message().contains("'final' is not allowed on annotation type declarations")));
     }
 
     @Test
-    void coreCastConflictingWithInstanceofRuleDoesNotEmitDiagnosticForNegatedInstanceofBranchInCurrentMvp() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj) {
-                    if (!(obj instanceof String)) {
-                        Integer value = (Integer) obj;
-                    }
-                }
-            }
+    public void coreModifierRuleStillRejectsIllegalRecordModifiers() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreModifierInspection(), """
+            abstract record AbstractRecord(int value) {}
+            sealed record SealedRecord(int value) {}
+            final final record DuplicateFinalRecord(int value) {}
             """);
 
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())));
+        assertEquals(3, diagnostics.size());
+        assertTrue(diagnostics.stream()
+            .anyMatch(d -> d.message().contains("'abstract' is not allowed on record declarations")));
+        assertTrue(diagnostics.stream()
+            .anyMatch(d -> d.message().contains("'sealed' is not allowed on record declarations")));
+        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("duplicate modifier 'final'")));
     }
 
     @Test
-    void coreCastConflictingWithInstanceofRuleDoesNotEmitDiagnosticForSameTypeCast() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj) {
-                    if (obj instanceof String) {
-                        String value = (String) obj;
-                    }
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleDoesNotEmitDiagnosticForCompatibleSupertypeCast() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj) {
-                    if (obj instanceof String) {
-                        Object value = (Object) obj;
-                    }
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleDoesNotEmitDiagnosticForDifferentVariableCast() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj, Object other) {
-                    if (obj instanceof String) {
-                        Integer value = (Integer) other;
-                    }
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleDoesNotEmitDiagnosticForMethodCallExpressionInCurrentMvp() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                Object value() {
-                    return "";
-                }
-
-                void run() {
-                    if (value() instanceof String) {
-                        Integer parsed = (Integer) value();
-                    }
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleEmitsDiagnosticInsideBlockThenBranch() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj) {
-                    if (obj instanceof String) {
-                        Object x = 1;
-                        Integer value = (Integer) obj;
-                    }
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleEmitsDiagnosticForSingleStatementThenBranch() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj) {
-                    if (obj instanceof String)
-                        consume((Integer) obj);
-                }
-
-                void consume(Integer value) {
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleDoesNotEmitDiagnosticOutsideThenBranch() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj) {
-                    if (obj instanceof String) {
-                        String s = (String) obj;
-                    }
-                    Integer value = (Integer) obj;
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleHandlesPatternInstanceofSyntax() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj) {
-                    if (obj instanceof String s) {
-                        Integer value = (Integer) obj;
-                    }
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())
-                && d.message().contains("Integer")
-                && d.message().contains("String")));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleHandlesParenthesizedCondition() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj) {
-                    if ((obj instanceof String)) {
-                        Integer value = (Integer) obj;
-                    }
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleEmitsDiagnosticInsideElseBranchOfNegatedInstanceof() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj) {
-                    if (!(obj instanceof String)) {
-                        return;
-                    } else {
-                        Integer value = (Integer) obj;
-                    }
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())
-                && d.message().contains("Integer")
-                && d.message().contains("String")));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleEmitsDiagnosticInsideWhileLoopBody() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj) {
-                    while (obj instanceof String) {
-                        Integer value = (Integer) obj;
-                        break;
-                    }
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())
-                && d.message().contains("Integer")
-                && d.message().contains("String")));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleEmitsDiagnosticInsideForLoopBody() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj) {
-                    for (; obj instanceof String; ) {
-                        Integer value = (Integer) obj;
-                        break;
-                    }
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())
-                && d.message().contains("Integer")
-                && d.message().contains("String")));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleDoesNotEmitDiagnosticInsideDoWhileBodyBeforeCondition() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj) {
-                    do {
-                        Integer value = (Integer) obj;
-                    } while (obj instanceof String);
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleDoesNotEmitDiagnosticForConflictingCastInNegatedThenBranch() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj) {
-                    if (!(obj instanceof String)) {
-                        Integer value = (Integer) obj;
-                    }
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleEmitsDiagnosticInsideNestedIfWithinPositiveBranch() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj, boolean flag) {
-                    if (obj instanceof String) {
-                        if (flag) {
-                            Integer value = (Integer) obj;
-                        }
-                    }
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())
-                && d.message().contains("Integer")
-                && d.message().contains("String")));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleEmitsDiagnosticForInstanceofAndAdditionalCondition() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj, boolean flag) {
-                    if (obj instanceof String && flag) {
-                        Integer value = (Integer) obj;
-                    }
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())
-                && d.message().contains("Integer")
-                && d.message().contains("String")));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleEmitsDiagnosticForAdditionalConditionAndInstanceof() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj, boolean flag) {
-                    if (flag && obj instanceof String) {
-                        Integer value = (Integer) obj;
-                    }
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())
-                && d.message().contains("Integer")
-                && d.message().contains("String")));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleDoesNotEmitDiagnosticForCompatibleCastInCompoundCondition() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj, boolean flag) {
-                    if (obj instanceof CharSequence && flag) {
-                        String value = (String) obj;
-                    }
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())));
-    }
-
-    @Test
-    void coreCastConflictingWithInstanceofRuleEmitsDiagnosticInsideElseBranchOfNegatedCompoundCondition() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreCastConflictingWithInstanceofInspection(), """
-            class Example {
-                void run(Object obj, boolean flag) {
-                    if (!(obj instanceof String && flag)) {
-                        return;
-                    } else {
-                        Integer value = (Integer) obj;
-                    }
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CAST_CONFLICTING_WITH_INSTANCEOF".equals(d.code())
-                && d.message().contains("Integer")
-                && d.message().contains("String")));
-    }
-
-    @Test
-    void coreModifierRuleEmitsIllegalTypeAndFieldModifierDiagnostics() {
+    public void coreModifierRuleEmitsIllegalTypeAndFieldModifierDiagnostics() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreModifierInspection(), """
             private static class Example {
                 final volatile int value = 1;
@@ -1511,11 +1602,12 @@ class CoreInspectionRulesTest {
 
         assertTrue(diagnostics.stream().anyMatch(d -> "SEM_ILLEGAL_MODIFIER".equals(d.code())));
         assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("top-level type declarations")));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("'final' cannot be combined with 'volatile'")));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> d.message().contains("'final' cannot be combined with 'volatile'")));
     }
 
     @Test
-    void coreModifierRuleEmitsIllegalMethodModifierDiagnostics() {
+    public void coreModifierRuleEmitsIllegalMethodModifierDiagnostics() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreModifierInspection(), """
             class Example {
                 abstract final void broken();
@@ -1526,12 +1618,14 @@ class CoreInspectionRulesTest {
             """);
 
         assertTrue(diagnostics.stream().anyMatch(d -> "SEM_ILLEGAL_MODIFIER".equals(d.code())));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("'abstract' cannot be combined with 'final'")));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("'default' is only allowed on interface methods")));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> d.message().contains("'abstract' cannot be combined with 'final'")));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> d.message().contains("'default' is only allowed on interface methods")));
     }
 
     @Test
-    void coreModifierRuleEmitsIllegalConstructorModifierDiagnostics() {
+    public void coreModifierRuleEmitsIllegalConstructorModifierDiagnostics() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreModifierInspection(), """
             class Example {
                 static Example() {
@@ -1544,7 +1638,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreModifierRuleEmitsDuplicateModifierDiagnostics() {
+    public void coreModifierRuleEmitsDuplicateModifierDiagnostics() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreModifierInspection(), """
             public public class Example {
                 void run(final final int value) {
@@ -1558,7 +1652,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreModifierRuleEmitsInterfaceAnnotationAndEnumEdgeCaseDiagnostics() {
+    public void coreModifierRuleEmitsInterfaceAnnotationAndEnumEdgeCaseDiagnostics() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreModifierInspection(), """
             interface Example {
                 private int VALUE = 1;
@@ -1579,16 +1673,22 @@ class CoreInspectionRulesTest {
             }
             """);
 
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("'private' is not allowed on interface fields")));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("'protected' is not allowed on interface methods")));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("'final' is not allowed on interface methods")));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("'static' interface methods must have a body")));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("'private' is not allowed on annotation type elements")));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("'public' is not allowed on enum constructors")));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> d.message().contains("'private' is not allowed on interface fields")));
+        assertTrue(diagnostics.stream()
+            .anyMatch(d -> d.message().contains("'protected' is not allowed on interface methods")));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> d.message().contains("'final' is not allowed on interface methods")));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> d.message().contains("'static' interface methods must have a body")));
+        assertTrue(diagnostics.stream()
+            .anyMatch(d -> d.message().contains("'private' is not allowed on annotation type elements")));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> d.message().contains("'public' is not allowed on enum constructors")));
     }
 
     @Test
-    void coreModifierRuleEmitsLocalParameterAndRecordComponentModifierDiagnostics() {
+    public void coreModifierRuleEmitsLocalParameterAndRecordComponentModifierDiagnostics() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreModifierInspection(), """
             record Example(public final int value) {
                 void run(public final final int input) {
@@ -1597,15 +1697,18 @@ class CoreInspectionRulesTest {
             }
             """);
 
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("'public' is not allowed on record components")));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("'final' is not allowed on record components")));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> d.message().contains("'public' is not allowed on record components")));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> d.message().contains("'final' is not allowed on record components")));
         assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("'public' is not allowed on parameters")));
         assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("duplicate modifier 'final'")));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("'public' is not allowed on local variables")));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> d.message().contains("'public' is not allowed on local variables")));
     }
 
     @Test
-    void coreModifierRuleHandlesNestedTypesConcreteAbstractMethodsAndAnnotationDefaults() {
+    public void coreModifierRuleHandlesNestedTypesConcreteAbstractMethodsAndAnnotationDefaults() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreModifierInspection(), """
             interface Host {
                 private class Hidden {
@@ -1621,13 +1724,16 @@ class CoreInspectionRulesTest {
             }
             """);
 
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("'private' is not allowed on interface member types")));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("'abstract' methods are only allowed in abstract classes and interfaces")));
-        assertFalse(diagnostics.stream().anyMatch(d -> d.message().contains("'default' is only allowed on interface methods")));
+        assertTrue(diagnostics.stream()
+            .anyMatch(d -> d.message().contains("'private' is not allowed on interface member types")));
+        assertTrue(diagnostics.stream().anyMatch(
+            d -> d.message().contains("'abstract' methods are only allowed in abstract classes and interfaces")));
+        assertFalse(
+            diagnostics.stream().anyMatch(d -> d.message().contains("'default' is only allowed on interface methods")));
     }
 
     @Test
-    void coreControlFlowRuleEmitsInvalidBreakContinueAndReturnDiagnostics() {
+    public void coreControlFlowRuleEmitsInvalidBreakContinueAndReturnDiagnostics() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreControlFlowInspection(), """
             class Example {
                 {
@@ -1650,14 +1756,17 @@ class CoreInspectionRulesTest {
             }
             """);
 
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("'break' is only allowed inside loops or switch statements")));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("continue label 'outer' must target a loop")));
+        assertTrue(diagnostics.stream()
+            .anyMatch(d -> d.message().contains("'break' is only allowed inside loops or switch statements")));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> d.message().contains("continue label 'outer' must target a loop")));
         assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("void methods cannot return a value")));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("non-void method 'value' must return a value")));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> d.message().contains("non-void method 'value' must return a value")));
     }
 
     @Test
-    void coreControlFlowRuleEmitsMissingReturnDiagnostic() {
+    public void coreControlFlowRuleEmitsMissingReturnDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreControlFlowInspection(), """
             class Example {
                 int run(boolean flag) {
@@ -1669,11 +1778,147 @@ class CoreInspectionRulesTest {
             """);
 
         assertTrue(diagnostics.stream().anyMatch(d -> "SEM_MISSING_RETURN".equals(d.code())));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("method 'run' must return 'int' on all paths")));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> d.message().contains("method 'run' must return 'int' on all paths")));
     }
 
     @Test
-    void coreControlFlowRuleEmitsInvalidYieldDiagnosticOutsideSwitchExpression() {
+    public void switchReturnAnalysisFollowsFallThroughAndBreakTargets() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreControlFlowInspection(), """
+            class Example {
+                int grouped(int n) {
+                    switch (n) {
+                        case 1:
+                        default: n++;
+                        case 2: return n;
+                    }
+                }
+                int nested(int n) {
+                    switch (n) {
+                        case 0: while (n > 0) { break; }
+                        case 1: switch (n) { default: break; }
+                        default: throw new IllegalStateException();
+                    }
+                }
+                int masked(int n) {
+                    switch (n) { case 0: try { break; } finally { return n; } default: return 1; }
+                }
+                int exits(int n) {
+                    switch (n) { case 0: if (n == 0) break; default: return n; }
+                }
+                int trailing(int n) { switch (n) { default: return n; case 1: } }
+                int arrow(int n) { switch (n) { case 0 -> n++; default -> { return n; } } }
+                int unmatched(int n) { switch (n) { case 0: case 1: return n; } }
+            }
+            """);
+        assertEquals(List.of("exits", "trailing", "arrow", "unmatched"), diagnostics.stream()
+            .filter(diagnostic -> "SEM_MISSING_RETURN".equals(diagnostic.code()))
+            .map(diagnostic -> diagnostic.message().split("'")[1]).toList());
+    }
+
+    @Test
+    public void coreInheritanceRuleSubstitutesGenericInterfaceTypesWithoutInheritingTypeArguments() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInheritanceInspection(), """
+            interface Builder<R, SELF extends Builder<R, SELF>> {
+                SELF configure(String value);
+                R run();
+            }
+
+            final class ExampleBuilder implements Builder<Process, ExampleBuilder> {
+                @Override
+                public ExampleBuilder configure(String value) {
+                    return this;
+                }
+
+                @Override
+                public Process run() {
+                    return null;
+                }
+            }
+            """);
+
+        List<SemanticDiagnostic> inheritanceErrors = diagnostics.stream()
+            .filter(diagnostic -> Set.of("SEM_INVALID_OVERRIDE", "SEM_MISSING_IMPLEMENTATION")
+                .contains(diagnostic.code()))
+            .toList();
+        assertTrue(inheritanceErrors.isEmpty(), () -> inheritanceErrors.stream()
+            .map(diagnostic -> diagnostic.code() + ": " + diagnostic.message())
+            .collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void realCliBuilderDoesNotInheritItsGenericProcessArgument() throws Exception {
+        Path sourceRoot = Path.of("src/main/java").toAbsolutePath().normalize();
+        Path sourceFile = sourceRoot.resolve(
+            "dev/railroadide/railroad/java/cli/impl/JarCLIBuilder.java");
+        JavaSymbolIndex symbolIndex = new CompositeJavaSymbolIndex(List.of(
+            new JavaProjectSemanticIndexer().build(sourceRoot),
+            JavaJdkSymbolIndex.fromCurrentRuntime()));
+
+        List<SemanticDiagnostic> diagnostics = runProvider(
+            new CoreInheritanceInspection(),
+            sourceFile,
+            Files.readString(sourceFile),
+            symbolIndex);
+        List<SemanticDiagnostic> inheritanceErrors = diagnostics.stream()
+            .filter(diagnostic -> Set.of("SEM_INVALID_OVERRIDE", "SEM_MISSING_IMPLEMENTATION")
+                .contains(diagnostic.code()))
+            .toList();
+        assertTrue(inheritanceErrors.isEmpty(), () -> inheritanceErrors.stream()
+            .map(diagnostic -> diagnostic.code() + ": " + diagnostic.message())
+            .collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void coreInheritanceRuleRecognizesLombokGeneratedGetters() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInheritanceInspection(), """
+            interface Named {
+                String getName();
+                boolean isActive();
+            }
+
+            @Getter
+            final class Example implements Named {
+                private final String name = "example";
+                private final boolean active = true;
+            }
+            """);
+
+        List<SemanticDiagnostic> missingImplementations = diagnostics.stream()
+            .filter(diagnostic -> "SEM_MISSING_IMPLEMENTATION".equals(diagnostic.code()))
+            .toList();
+        assertTrue(missingImplementations.isEmpty(), () -> missingImplementations.stream()
+            .map(SemanticDiagnostic::message)
+            .collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void coreControlFlowRuleTreatsNonCompletingConstantTrueLoopAsTerminal() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreControlFlowInspection(), """
+            class Example {
+                int neverCompletes() {
+                    while (true) {
+                    }
+                }
+
+                int canComplete() {
+                    while (true) {
+                        break;
+                    }
+                }
+            }
+            """);
+
+        List<String> missingReturns = diagnostics.stream()
+            .filter(diagnostic -> "SEM_MISSING_RETURN".equals(diagnostic.code()))
+            .map(SemanticDiagnostic::message)
+            .toList();
+        assertFalse(missingReturns.stream().anyMatch(message -> message.contains("neverCompletes")));
+        assertTrue(missingReturns.stream().anyMatch(message -> message.contains("canComplete")));
+    }
+
+    @Test
+    public void coreControlFlowRuleEmitsInvalidYieldDiagnosticOutsideSwitchExpression() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreControlFlowInspection(), """
             class Example {
                 void run(int value) {
@@ -1703,7 +1948,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreExceptionRuleEmitsUnhandledCheckedExceptionDiagnostics() {
+    public void coreExceptionRuleEmitsUnhandledCheckedExceptionDiagnostics() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreExceptionInspection(), """
             class Example {
                 void fail() throws java.io.IOException {
@@ -1739,7 +1984,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreExceptionRuleEmitsUnreachableCatchDiagnostic() {
+    public void coreExceptionRuleEmitsUnreachableCatchDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreExceptionInspection(), """
             class Example {
                 void run() {
@@ -1757,7 +2002,27 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreExceptionRuleEmitsInvalidExceptionTypeDiagnosticsAndTryResourceCloseDiagnostics() {
+    public void declaredExceptionTypesFollowLexicalTypeParameterBounds() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreExceptionInspection(), """
+            @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_PARAMETER) @interface Marker {}
+            abstract class Example<Failure extends java.io.IOException> {
+                Example() throws Failure {}
+                abstract <@Marker E extends Throwable> void direct() throws E;
+                abstract <Specific extends Failure> void chained() throws Specific;
+                abstract <E extends Exception & Runnable> void intersection() throws E;
+                abstract <T> void unbounded() throws T;
+                abstract <Failure extends Number> void shadowed() throws Failure;
+                void invalidCatch() { try {} catch (Failure problem) {} }
+            }
+            """);
+        assertEquals(List.of("declared thrown type 'T' must extend Throwable",
+            "declared thrown type 'Failure' must extend Throwable", "caught type 'Failure' must extend Throwable"),
+            diagnostics.stream().filter(issue -> issue.code().equals("SEM_INVALID_EXCEPTION_TYPE"))
+                .map(SemanticDiagnostic::message).toList());
+    }
+
+    @Test
+    public void coreExceptionRuleEmitsInvalidExceptionTypeDiagnosticsAndTryResourceCloseDiagnostics() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreExceptionInspection(), """
             class Example {
                 void invalid() throws String {
@@ -1775,13 +2040,74 @@ class CoreInspectionRulesTest {
             """);
 
         assertTrue(diagnostics.stream().anyMatch(d -> "SEM_INVALID_EXCEPTION_TYPE".equals(d.code())));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("declared thrown type 'java.lang.String' must extend Throwable")));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("caught type 'java.lang.String' must extend Throwable")));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("Unhandled checked exception 'java.io.IOException'")));
+        assertTrue(diagnostics.stream()
+            .anyMatch(d -> d.message().contains("declared thrown type 'java.lang.String' must extend Throwable")));
+        assertTrue(diagnostics.stream()
+            .anyMatch(d -> d.message().contains("caught type 'java.lang.String' must extend Throwable")));
+        assertTrue(diagnostics.stream()
+            .anyMatch(d -> d.message().contains("Unhandled checked exception 'java.io.IOException'")));
     }
 
     @Test
-    void coreExceptionRuleEmitsDisallowedExceptionDeclarationDiagnostic() {
+    public void coreExceptionRuleAppliesCatchClausesToResourcesAndRespectsCloseOverrides() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreExceptionInspection(), """
+            class Example {
+                static final class Resource implements AutoCloseable {
+                    Resource() throws java.io.IOException {}
+                    @Override public void close() throws java.io.IOException {}
+                }
+
+                void caughtResource() {
+                    try (Resource resource = new Resource()) {
+                    } catch (java.io.IOException exception) {
+                    }
+                }
+
+                void closeOverrideWithoutCheckedException() {
+                    try (java.util.stream.Stream<String> values = java.util.stream.Stream.of("value")) {
+                        values.count();
+                    }
+                }
+            }
+            """);
+
+        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_UNCAUGHT_CHECKED_EXCEPTION".equals(d.code())),
+            () -> diagnostics.stream().map(SemanticDiagnostic::message).collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void coreExceptionRuleUsesPreciseTypesForCatchParameterRethrows() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreExceptionInspection(), """
+            class Example {
+                void fail() throws java.io.IOException {}
+
+                void uncheckedOnly() {
+                    try {
+                        throw new IllegalStateException();
+                    } catch (Exception exception) {
+                        throw exception;
+                    }
+                }
+
+                void checked() {
+                    try {
+                        fail();
+                    } catch (Exception exception) {
+                        throw exception;
+                    }
+                }
+            }
+            """);
+
+        List<SemanticDiagnostic> unhandled = diagnostics.stream()
+            .filter(diagnostic -> "SEM_UNCAUGHT_CHECKED_EXCEPTION".equals(diagnostic.code()))
+            .toList();
+        assertEquals(1, unhandled.size());
+        assertTrue(unhandled.getFirst().message().contains("java.io.IOException"));
+    }
+
+    @Test
+    public void coreExceptionRuleEmitsDisallowedExceptionDeclarationDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreExceptionInspection(), """
             class Example {
                 void banned() throws Exception {
@@ -1790,11 +2116,12 @@ class CoreInspectionRulesTest {
             """);
 
         assertTrue(diagnostics.stream().anyMatch(d -> "SEM_DISALLOWED_EXCEPTION_IN_METHOD_SIGNATURE".equals(d.code())));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("declares disallowed exception 'java.lang.Exception'")));
+        assertTrue(diagnostics.stream()
+            .anyMatch(d -> d.message().contains("declares disallowed exception 'java.lang.Exception'")));
     }
 
     @Test
-    void coreExceptionRuleEmitsDisallowedExceptionDeclarationDiagnosticForConstructor() {
+    public void coreExceptionRuleEmitsDisallowedExceptionDeclarationDiagnosticForConstructor() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreExceptionInspection(), """
             class Example {
                 Example() throws RuntimeException {
@@ -1803,11 +2130,12 @@ class CoreInspectionRulesTest {
             """);
 
         assertTrue(diagnostics.stream().anyMatch(d -> "SEM_DISALLOWED_EXCEPTION_IN_METHOD_SIGNATURE".equals(d.code())));
-        assertTrue(diagnostics.stream().anyMatch(d -> d.message().contains("declares disallowed exception 'java.lang.RuntimeException'")));
+        assertTrue(diagnostics.stream()
+            .anyMatch(d -> d.message().contains("declares disallowed exception 'java.lang.RuntimeException'")));
     }
 
     @Test
-    void coreExceptionRuleDoesNotEmitDisallowedExceptionDiagnosticForAllowedCheckedException() {
+    public void coreExceptionRuleDoesNotEmitDisallowedExceptionDiagnosticForAllowedCheckedException() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreExceptionInspection(), """
             class Example {
                 void allowed() throws java.io.IOException {
@@ -1815,239 +2143,71 @@ class CoreInspectionRulesTest {
             }
             """);
 
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_DISALLOWED_EXCEPTION_IN_METHOD_SIGNATURE".equals(d.code())));
+        assertFalse(
+            diagnostics.stream().anyMatch(d -> "SEM_DISALLOWED_EXCEPTION_IN_METHOD_SIGNATURE".equals(d.code())));
     }
 
     @Test
-    void coreDefiniteAssignmentRuleEmitsUnassignedAndIllegalFinalAssignmentDiagnostics() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreDefiniteAssignmentInspection(), """
-            class Example {
-                void run(boolean flag, final int parameter) {
-                    int value;
-                    if (flag) {
-                        value = 1;
-                    }
+    public void coreExceptionRuleDoesNotTreatRecordPatternTypesAsCaughtExceptions() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreExceptionInspection(), """
+            import javafx.application.Preloader.PreloaderNotification;
 
-                    final int once;
-                    once = 1;
-                    once = 2;
-                    parameter = 3;
-                    System.out.println(value);
+            class Example {
+                void handle(PreloaderNotification notification) {
+                    if (notification instanceof ErrorNotification(String message)) {
+                        System.out.println(message);
+                    }
                 }
 
-                void ok(boolean flag) {
-                    final int assignedInBranches;
-                    if (flag) {
-                        assignedInBranches = 1;
-                    } else {
-                        assignedInBranches = 2;
-                    }
-                    System.out.println(assignedInBranches);
+                record ErrorNotification(String message) implements PreloaderNotification {
                 }
             }
             """);
 
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_UNASSIGNED_VARIABLE".equals(d.code()) && d.message().contains("value")));
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_ILLEGAL_FINAL_ASSIGNMENT".equals(d.code()) && d.message().contains("once")));
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_ILLEGAL_FINAL_ASSIGNMENT".equals(d.code()) && d.message().contains("parameter")));
-        assertFalse(diagnostics.stream().anyMatch(d -> d.message().contains("assignedInBranches")));
+        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_INVALID_EXCEPTION_TYPE".equals(d.code())));
     }
 
     @Test
-    void coreDefiniteAssignmentRuleHandlesLoopBreakAndContinueExits() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreDefiniteAssignmentInspection(), """
+    public void coreExceptionRuleDoesNotEmitDisallowedExceptionDiagnosticForPrivateNestedHelperInterface() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreExceptionInspection(), """
             class Example {
-                void run() {
-                    int fromWhile;
-                    while (true) {
-                        fromWhile = 1;
-                        break;
-                    }
-                    System.out.println(fromWhile);
-                }
-
-                void alsoRun() {
-                    int fromDoWhile;
-                    do {
-                        fromDoWhile = 1;
-                        continue;
-                    } while (false);
-                    System.out.println(fromDoWhile);
+                private interface CheckedRunnable {
+                    void run() throws Exception;
                 }
             }
             """);
 
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_UNASSIGNED_VARIABLE".equals(d.code()) && d.message().contains("fromWhile")));
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_UNASSIGNED_VARIABLE".equals(d.code()) && d.message().contains("fromDoWhile")));
+        assertFalse(
+            diagnostics.stream().anyMatch(d -> "SEM_DISALLOWED_EXCEPTION_IN_METHOD_SIGNATURE".equals(d.code())));
     }
 
     @Test
-    void coreDefiniteAssignmentRuleHandlesLabeledBreakAndContinueExits() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreDefiniteAssignmentInspection(), """
-            class Example {
-                void run() {
-                    int fromLabeledBlock;
-                    outer: {
-                        fromLabeledBlock = 1;
-                        break outer;
+    public void coreExceptionRuleDoesNotTreatPreloaderRecordPatternAsCaughtTypeInRealisticShape() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreExceptionInspection(), """
+            import javafx.application.Preloader.PreloaderNotification;
+
+            public class RailroadPreloader {
+                public void handleApplicationNotification(PreloaderNotification notification) {
+                    if (notification instanceof StatusNotification(String message, double progress)) {
+                        System.out.println(message + progress);
+                    } else if (notification instanceof ErrorNotification(String message)) {
+                        System.out.println(message);
                     }
-                    System.out.println(fromLabeledBlock);
                 }
 
-                void loop() {
-                    int fromLabeledLoop;
-                    outer:
-                    do {
-                        fromLabeledLoop = 1;
-                        continue outer;
-                    } while (false);
-                    System.out.println(fromLabeledLoop);
+                public record StatusNotification(String message, double progress) implements PreloaderNotification {
+                }
+
+                public record ErrorNotification(String message) implements PreloaderNotification {
                 }
             }
             """);
 
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_UNASSIGNED_VARIABLE".equals(d.code()) && d.message().contains("fromLabeledBlock")));
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_UNASSIGNED_VARIABLE".equals(d.code()) && d.message().contains("fromLabeledLoop")));
+        assertFalse(diagnostics.stream().anyMatch(d -> d.message().contains("caught type")));
     }
 
     @Test
-    void coreDefiniteAssignmentRuleHandlesSwitchFallthroughAndMissingDefaultExits() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreDefiniteAssignmentInspection(), """
-            class Example {
-                void assigned(int mode) {
-                    int assignedValue;
-                    switch (mode) {
-                        case 0:
-                        case 1:
-                            assignedValue = 1;
-                            break;
-                        default:
-                            assignedValue = 2;
-                    }
-                    System.out.println(assignedValue);
-                }
-
-                void fallthroughAssigned(int mode) {
-                    int fallthroughValue;
-                    switch (mode) {
-                        case 0:
-                            fallthroughValue = 1;
-                        case 1:
-                            fallthroughValue = 2;
-                            break;
-                        default:
-                            fallthroughValue = 3;
-                    }
-                    System.out.println(fallthroughValue);
-                }
-
-                void missingDefault(int mode) {
-                    int missingDefaultValue;
-                    switch (mode) {
-                        case 0:
-                            missingDefaultValue = 1;
-                            break;
-                    }
-                    System.out.println(missingDefaultValue);
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_UNASSIGNED_VARIABLE".equals(d.code()) && d.message().contains("assignedValue")));
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_UNASSIGNED_VARIABLE".equals(d.code()) && d.message().contains("fallthroughValue")));
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_UNASSIGNED_VARIABLE".equals(d.code()) && d.message().contains("missingDefaultValue")));
-    }
-
-    @Test
-    void coreDefiniteAssignmentRuleDoesNotTreatForUpdateAsPreLoopAssignment() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreDefiniteAssignmentInspection(), """
-            class Example {
-                void run() {
-                    int updatedValue;
-                    for (;; updatedValue = 1) {
-                        break;
-                    }
-                    System.out.println(updatedValue);
-                }
-
-                void ok() {
-                    int initializedValue;
-                    for (initializedValue = 1;;) {
-                        break;
-                    }
-                    System.out.println(initializedValue);
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_UNASSIGNED_VARIABLE".equals(d.code()) && d.message().contains("updatedValue")));
-        assertEquals(1, diagnostics.stream()
-            .filter(d -> "SEM_UNASSIGNED_VARIABLE".equals(d.code()) && d.message().contains("updatedValue"))
-            .count());
-    }
-
-    @Test
-    void coreDefiniteAssignmentRuleEmitsUninitializedFinalFieldDiagnostic() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreDefiniteAssignmentInspection(), """
-            class Example {
-                final int value;
-                final int initialized;
-
-                {
-                    initialized = 1;
-                }
-
-                Example(boolean flag) {
-                    if (flag) {
-                        value = 1;
-                    }
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_UNINITIALIZED_FINAL_FIELD".equals(d.code()) && d.message().contains("value")));
-        assertFalse(diagnostics.stream().anyMatch(d -> d.message().contains("'initialized'")));
-    }
-
-    @Test
-    void coreDefiniteAssignmentRuleEmitsIllegalFinalFieldAssignmentDiagnostic() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreDefiniteAssignmentInspection(), """
-            class Example {
-                final int value = 1;
-
-                Example() {
-                    value = 2;
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_ILLEGAL_FINAL_ASSIGNMENT".equals(d.code()) && d.message().contains("value")));
-    }
-
-    @Test
-    void coreDefiniteAssignmentRuleHandlesFinalFieldInitializationThroughSwitchFallthrough() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreDefiniteAssignmentInspection(), """
-            class Example {
-                final int value;
-
-                Example(int mode) {
-                    switch (mode) {
-                        case 0:
-                        case 1:
-                            value = 1;
-                            break;
-                        default:
-                            value = 2;
-                    }
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_UNINITIALIZED_FINAL_FIELD".equals(d.code()) && d.message().contains("value")));
-    }
-
-    @Test
-    void coreFeatureEnvyRuleEmitsManipulateDiagnostic() {
+    public void coreFeatureEnvyRuleEmitsManipulateDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFeatureEnvyInspection(), """
             class Host {
                 void envy(External ext) {
@@ -2061,11 +2221,12 @@ class CoreInspectionRulesTest {
             }
             """);
 
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_FEATURE_ENVY_MANIPULATE".equals(d.code())), "Expected SEM_FEATURE_ENVY_MANIPULATE diagnostic");
+        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_FEATURE_ENVY_MANIPULATE".equals(d.code())),
+            "Expected SEM_FEATURE_ENVY_MANIPULATE diagnostic");
     }
 
     @Test
-    void coreFeatureEnvyRuleEmitsTightlyCoupledDiagnostic() {
+    public void coreFeatureEnvyRuleEmitsTightlyCoupledDiagnostic() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFeatureEnvyInspection(), """
             class Host {
                 void envy(External ext) {
@@ -2081,11 +2242,12 @@ class CoreInspectionRulesTest {
             }
             """);
 
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_FEATURE_ENVY_TIGHTLY_COUPLED".equals(d.code())), "Expected SEM_FEATURE_ENVY_TIGHTLY_COUPLED diagnostic");
+        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_FEATURE_ENVY_TIGHTLY_COUPLED".equals(d.code())),
+            "Expected SEM_FEATURE_ENVY_TIGHTLY_COUPLED diagnostic");
     }
 
     @Test
-    void coreFeatureEnvyRuleDoesNotEmitDiagnosticForStaticMembers() {
+    public void coreFeatureEnvyRuleDoesNotEmitDiagnosticForStaticMembers() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFeatureEnvyInspection(), """
             class Host {
                 void ok(External ext) {
@@ -2105,7 +2267,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFeatureEnvyRuleDoesNotEmitDiagnosticForLibraryTypes() {
+    public void coreFeatureEnvyRuleDoesNotEmitDiagnosticForLibraryTypes() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFeatureEnvyInspection(), """
             class Host {
                 void ok(java.util.List<String> list) {
@@ -2120,7 +2282,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFeatureEnvyRuleDoesNotEmitDiagnosticForOwnMembers() {
+    public void coreFeatureEnvyRuleDoesNotEmitDiagnosticForOwnMembers() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFeatureEnvyInspection(), """
             class Host {
                 int a, b, c;
@@ -2136,376 +2298,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreInitializationRuleEmitsDiagnosticForImplicitThisCall() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInitializationInspection(), """
-            class Example {
-                void configure() {}
-
-                Example() {
-                    configure();
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_OVERRIDABLE_METHOD_DURING_CONSTRUCTION".equals(d.code())));
-    }
-
-    @Test
-    void coreInitializationRuleEmitsDiagnosticForExplicitThisCall() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInitializationInspection(), """
-            class Example {
-                void configure() {}
-
-                Example() {
-                    this.configure();
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_OVERRIDABLE_METHOD_DURING_CONSTRUCTION".equals(d.code())));
-    }
-
-    @Test
-    void coreInitializationRuleDoesNotEmitDiagnosticForOtherReceiver() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInitializationInspection(), """
-            class Example {
-                void configure() {}
-
-                Example(Example other) {
-                    other.configure();
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_OVERRIDABLE_METHOD_DURING_CONSTRUCTION".equals(d.code())));
-    }
-
-    @Test
-    void coreInitializationRuleDoesNotEmitDiagnosticForSuperCall() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInitializationInspection(), """
-            class Base {
-                void configure() {}
-            }
-
-            class Example extends Base {
-                Example() {
-                    super.configure();
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_OVERRIDABLE_METHOD_DURING_CONSTRUCTION".equals(d.code())));
-    }
-
-    @Test
-    void coreInitializationRuleDoesNotEmitDiagnosticForFinalOrStaticTarget() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInitializationInspection(), """
-            class Example {
-                final void configureFinal() {}
-                static void configureStatic() {}
-
-                Example() {
-                    configureFinal();
-                    configureStatic();
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_OVERRIDABLE_METHOD_DURING_CONSTRUCTION".equals(d.code())));
-    }
-
-    @Test
-    void coreInitializationRuleEmitsOverriddenDiagnosticWhenSubclassOverrides() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInitializationInspection(), """
-            class Base {
-                void configure() {}
-
-                Base() {
-                    configure();
-                }
-            }
-
-            class Derived extends Base {
-                @Override
-                void configure() {
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_OVERRIDDEN_METHOD_DURING_CONSTRUCTION".equals(d.code())));
-    }
-
-    @Test
-    void coreInitializationRuleDoesNotEmitOverriddenDiagnosticWhenNoSubclass() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInitializationInspection(), """
-            class Example {
-                void configure() {}
-
-                Example() {
-                    configure();
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_OVERRIDDEN_METHOD_DURING_CONSTRUCTION".equals(d.code())));
-    }
-
-    @Test
-    void coreThisReferenceEscapedRuleEmitsDiagnosticForPassingThisToCollectionPublisher() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreThisReferenceEscapedObjectConstructionInspection(), """
-            import java.util.ArrayList;
-            import java.util.List;
-
-            class Example {
-                private final List<Object> items = new ArrayList<>();
-
-                Example() {
-                    items.add(this);
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_THIS_REFERENCE_ESCAPED_OBJECT_CONSTRUCTION".equals(d.code())));
-    }
-
-    @Test
-    void coreThisReferenceEscapedRuleEmitsDiagnosticForPassingThisToPublishingMethod() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreThisReferenceEscapedObjectConstructionInspection(), """
-            class Example {
-                void register(Object value) {
-                }
-
-                Example() {
-                    register(this);
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_THIS_REFERENCE_ESCAPED_OBJECT_CONSTRUCTION".equals(d.code())));
-    }
-
-    @Test
-    void coreThisReferenceEscapedRuleEmitsDiagnosticForLambdaPassedToPublishingMethod() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreThisReferenceEscapedObjectConstructionInspection(), """
-            class Example {
-                void execute(Runnable runnable) {
-                }
-
-                Example() {
-                    execute(() -> System.out.println(this));
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_THIS_REFERENCE_ESCAPED_OBJECT_CONSTRUCTION".equals(d.code())));
-    }
-
-    @Test
-    void coreThisReferenceEscapedRuleEmitsDiagnosticForLambdaPassedToThreadConstructor() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreThisReferenceEscapedObjectConstructionInspection(), """
-            class Example {
-                Example() {
-                    new Thread(() -> System.out.println(this));
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_THIS_REFERENCE_ESCAPED_OBJECT_CONSTRUCTION".equals(d.code())));
-    }
-
-    @Test
-    void coreThisReferenceEscapedRuleEmitsDiagnosticForThisAssignedToField() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreThisReferenceEscapedObjectConstructionInspection(), """
-            class Example {
-                private static Example leaked;
-
-                Example() {
-                    leaked = this;
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_THIS_REFERENCE_ESCAPED_OBJECT_CONSTRUCTION".equals(d.code())));
-    }
-
-    @Test
-    void coreThisReferenceEscapedRuleDoesNotEmitDiagnosticForPlainThisUse() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreThisReferenceEscapedObjectConstructionInspection(), """
-            class Example {
-                Example() {
-                    this.hashCode();
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_THIS_REFERENCE_ESCAPED_OBJECT_CONSTRUCTION".equals(d.code())));
-    }
-
-    @Test
-    void coreThisReferenceEscapedRuleDoesNotEmitDiagnosticForLocalVariableInitialization() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreThisReferenceEscapedObjectConstructionInspection(), """
-            class Example {
-                Example() {
-                    Object local = this;
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_THIS_REFERENCE_ESCAPED_OBJECT_CONSTRUCTION".equals(d.code())));
-    }
-
-    @Test
-    void coreThisReferenceEscapedRuleDoesNotEmitDiagnosticForLocalMethodCall() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreThisReferenceEscapedObjectConstructionInspection(), """
-            class Example {
-                void use(Object value) {
-                }
-
-                Example() {
-                    use(this);
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_THIS_REFERENCE_ESCAPED_OBJECT_CONSTRUCTION".equals(d.code())));
-    }
-
-    @Test
-    void coreThisReferenceEscapedRuleDoesNotEmitDiagnosticForNestedLambdaThatDoesNotEscape() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreThisReferenceEscapedObjectConstructionInspection(), """
-            class Example {
-                Example() {
-                    Runnable outer = () -> {
-                        Runnable inner = () -> System.out.println(this);
-                    };
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_THIS_REFERENCE_ESCAPED_OBJECT_CONSTRUCTION".equals(d.code())));
-    }
-
-
-    @Test
-    void coreFieldCanBeLocalVariableRuleEmitsDiagnosticForPrivateFieldUsedOnlyInOneMethod() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreFieldCanBeLocalVariableInspection(), """
-            class Example {
-                private int field = 1;
-
-                void method() {
-                    System.out.println(field);
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_FIELD_CAN_BE_LOCAL_VARIABLE".equals(d.code())));
-    }
-
-    @Test
-    void coreFieldCanBeLocalVariableRuleDoesNotEmitDiagnosticForFieldUsedInConstructor() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreFieldCanBeLocalVariableInspection(), """
-            class Example {
-                private int field = 1;
-
-                Example() {
-                    field = 2;
-                }
-
-                void method() {
-                    System.out.println(field);
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_FIELD_CAN_BE_LOCAL_VARIABLE".equals(d.code())));
-    }
-
-    @Test
-    void coreFieldCanBeLocalVariableRuleDoesNotEmitDiagnosticForFieldUsedInMultipleMethods() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreFieldCanBeLocalVariableInspection(), """
-            class Example {
-                private int field = 1;
-
-                void method1() {
-                    System.out.println(field);
-                }
-
-                void method2() {
-                    field = 2;
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_FIELD_CAN_BE_LOCAL_VARIABLE".equals(d.code())));
-    }
-
-    @Test
-    void coreFieldCanBeLocalVariableRuleEmitsDiagnosticForFieldOnlyReadInsideLambda() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreFieldCanBeLocalVariableInspection(), """
-            class Example {
-                private int field = 1;
-
-                void method() {
-                    Runnable task = () -> System.out.println(field);
-                    task.run();
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_FIELD_CAN_BE_LOCAL_VARIABLE".equals(d.code())));
-    }
-
-    @Test
-    void coreFieldCanBeLocalVariableRuleEmitsDiagnosticForFieldReadInMethodAndLambdaWithinSameMethod() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreFieldCanBeLocalVariableInspection(), """
-            class Example {
-                private int field = 1;
-
-                void method() {
-                    System.out.println(field);
-                    Runnable task = () -> System.out.println(field);
-                    task.run();
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_FIELD_CAN_BE_LOCAL_VARIABLE".equals(d.code())));
-    }
-
-    @Test
-    void coreFieldCanBeLocalVariableRuleDoesNotEmitDiagnosticForFieldAssignedInsideLambda() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreFieldCanBeLocalVariableInspection(), """
-            class Example {
-                private int field = 1;
-
-                void method() {
-                    Runnable task = () -> field = 2;
-                    task.run();
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_FIELD_CAN_BE_LOCAL_VARIABLE".equals(d.code())));
-    }
-
-    @Test
-    void coreFieldCanBeLocalVariableRuleDoesNotEmitDiagnosticForFieldIncrementedInsideLambda() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreFieldCanBeLocalVariableInspection(), """
-            class Example {
-                private int field = 1;
-
-                void method() {
-                    Runnable task = () -> this.field++;
-                    task.run();
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_FIELD_CAN_BE_LOCAL_VARIABLE".equals(d.code())));
-    }
-
-    @Test
-    void coreFunctionalInterfaceRuleEmitsDiagnosticForSingleAbstractMethod() {
+    public void coreFunctionalInterfaceRuleEmitsDiagnosticForSingleAbstractMethod() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFunctionalInterfaceInspection(), """
             interface Worker {
                 void run();
@@ -2516,7 +2309,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFunctionalInterfaceRuleDoesNotEmitDiagnosticWhenAnnotationPresent() {
+    public void coreFunctionalInterfaceRuleDoesNotEmitDiagnosticWhenAnnotationPresent() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFunctionalInterfaceInspection(), """
             @FunctionalInterface
             interface Worker {
@@ -2528,7 +2321,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFunctionalInterfaceRuleDoesNotEmitDiagnosticWhenFullyQualifiedAnnotationPresent() {
+    public void coreFunctionalInterfaceRuleDoesNotEmitDiagnosticWhenFullyQualifiedAnnotationPresent() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFunctionalInterfaceInspection(), """
             @java.lang.FunctionalInterface
             interface Worker {
@@ -2540,7 +2333,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFunctionalInterfaceRuleDoesNotEmitDiagnosticForZeroAbstractMethods() {
+    public void coreFunctionalInterfaceRuleDoesNotEmitDiagnosticForZeroAbstractMethods() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFunctionalInterfaceInspection(), """
             interface Marker {
             }
@@ -2550,7 +2343,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFunctionalInterfaceRuleDoesNotEmitDiagnosticForTwoAbstractMethods() {
+    public void coreFunctionalInterfaceRuleDoesNotEmitDiagnosticForTwoAbstractMethods() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFunctionalInterfaceInspection(), """
             interface Worker {
                 void run();
@@ -2562,7 +2355,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFunctionalInterfaceRuleDoesNotCountDefaultMethodsAsAbstract() {
+    public void coreFunctionalInterfaceRuleDoesNotCountDefaultMethodsAsAbstract() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFunctionalInterfaceInspection(), """
             interface Worker {
                 void run();
@@ -2575,7 +2368,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFunctionalInterfaceRuleDoesNotCountObjectMethodsAsAbstract() {
+    public void coreFunctionalInterfaceRuleDoesNotCountObjectMethodsAsAbstract() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFunctionalInterfaceInspection(), """
             interface Worker {
                 void run();
@@ -2589,7 +2382,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreFunctionalInterfaceRuleEmitsDiagnosticForInterfaceInheritingOnlyAbstractMethod() {
+    public void coreFunctionalInterfaceRuleEmitsDiagnosticForInterfaceInheritingOnlyAbstractMethod() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFunctionalInterfaceInspection(), """
             interface Base {
                 void run();
@@ -2599,13 +2392,12 @@ class CoreInspectionRulesTest {
             }
             """);
 
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_INTERFACE_SHOULD_BE_FUNCTIONAL".equals(d.code())
-                && d.message().contains("Child")));
+        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_INTERFACE_SHOULD_BE_FUNCTIONAL".equals(d.code())
+            && d.message().contains("Child")));
     }
 
     @Test
-    void coreFunctionalInterfaceRuleDoesNotEmitDiagnosticWhenInheritedPlusOwnExceedsOne() {
+    public void coreFunctionalInterfaceRuleDoesNotEmitDiagnosticWhenInheritedPlusOwnExceedsOne() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFunctionalInterfaceInspection(), """
             interface Base {
                 void run();
@@ -2616,13 +2408,12 @@ class CoreInspectionRulesTest {
             }
             """);
 
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_INTERFACE_SHOULD_BE_FUNCTIONAL".equals(d.code())
-                && d.message().contains("Child")));
+        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_INTERFACE_SHOULD_BE_FUNCTIONAL".equals(d.code())
+            && d.message().contains("Child")));
     }
 
     @Test
-    void coreFunctionalInterfaceRuleEmitsDiagnosticForInterfaceInheritingSameAbstractMethodFromMultipleParents() {
+    public void coreFunctionalInterfaceRuleEmitsDiagnosticForInterfaceInheritingSameAbstractMethodFromMultipleParents() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFunctionalInterfaceInspection(), """
             interface A {
                 void run();
@@ -2636,13 +2427,12 @@ class CoreInspectionRulesTest {
             }
             """);
 
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_INTERFACE_SHOULD_BE_FUNCTIONAL".equals(d.code())
-                && d.message().contains("Child")));
+        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_INTERFACE_SHOULD_BE_FUNCTIONAL".equals(d.code())
+            && d.message().contains("Child")));
     }
 
     @Test
-    void coreFunctionalInterfaceRuleDoesNotEmitDiagnosticWhenDefaultMethodOverridesInheritedAbstractMethod() {
+    public void coreFunctionalInterfaceRuleDoesNotEmitDiagnosticWhenDefaultMethodOverridesInheritedAbstractMethod() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreFunctionalInterfaceInspection(), """
             interface Base {
                 void run();
@@ -2654,1152 +2444,12 @@ class CoreInspectionRulesTest {
             }
             """);
 
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_INTERFACE_SHOULD_BE_FUNCTIONAL".equals(d.code())
-                && d.message().contains("Child")));
+        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_INTERFACE_SHOULD_BE_FUNCTIONAL".equals(d.code())
+            && d.message().contains("Child")));
     }
 
     @Test
-    void coreConstantConditionalExpressionRuleFlagsHardcodedIfLiteral() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                void m() {
-                    if (true) {}
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CONSTANT_CONDITIONAL_EXPRESSION_HARDCODED_LITERAL".equals(d.code())));
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleFlagsHardcodedWhileLiteral() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                void m() {
-                    while (false) {}
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CONSTANT_CONDITIONAL_EXPRESSION_HARDCODED_LITERAL".equals(d.code())));
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleFlagsHardcodedDoWhileLiteral() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                void m() {
-                    do {} while (false);
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CONSTANT_CONDITIONAL_EXPRESSION_HARDCODED_LITERAL".equals(d.code())));
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleFlagsHardcodedForLiteral() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                void m() {
-                    for (; false; ) {}
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CONSTANT_CONDITIONAL_EXPRESSION_HARDCODED_LITERAL".equals(d.code())));
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleFlagsHardcodedTernaryLiteral() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                void m() {
-                    boolean x = true ? false : true;
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CONSTANT_CONDITIONAL_EXPRESSION_HARDCODED_LITERAL".equals(d.code())));
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleFlagsUnaryCompileTimeConstant() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                void m() {
-                    if (!true) {}
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CONSTANT_CONDITIONAL_EXPRESSION_COMPILE_TIME_CONSTANT".equals(d.code())));
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleFlagsBinaryCompileTimeConstant() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                void m() {
-                    if (true && false) {}
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CONSTANT_CONDITIONAL_EXPRESSION_COMPILE_TIME_CONSTANT".equals(d.code())));
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleFlagsNamedCompileTimeConstant() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                static final boolean DEBUG = false;
-
-                void m() {
-                    if (DEBUG) {}
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CONSTANT_CONDITIONAL_EXPRESSION_COMPILE_TIME_CONSTANT".equals(d.code())));
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleFlagsLocalDataFlowConstant() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                void m() {
-                    boolean b = true;
-                    if (b) {}
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CONSTANT_CONDITIONAL_EXPRESSION_DATA_FLOW_CONSTANT".equals(d.code())));
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleFlagsBranchNarrowedThenCondition() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                void m(boolean p) {
-                    if (p) {
-                        if (p) {}
-                    }
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CONSTANT_CONDITIONAL_EXPRESSION_DATA_FLOW_CONSTANT".equals(d.code())));
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleFlagsBranchNarrowedElseCondition() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                void m(boolean p) {
-                    if (p) {
-                    } else {
-                        if (p) {}
-                    }
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CONSTANT_CONDITIONAL_EXPRESSION_DATA_FLOW_CONSTANT".equals(d.code())));
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleFlagsAssignmentDrivenDataFlowConstant() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                void m() {
-                    boolean b = false;
-                    b = true;
-                    if (b) {}
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CONSTANT_CONDITIONAL_EXPRESSION_DATA_FLOW_CONSTANT".equals(d.code())));
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleDoesNotLeakShadowedFactsAcrossScopes() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                void m() {
-                    boolean b = true;
-                    {
-                        boolean b = false;
-                    }
-                }
-            }
-            """);
-
-        long flowReports = diagnostics.stream()
-            .filter(d -> "SEM_CONSTANT_CONDITIONAL_EXPRESSION_DATA_FLOW_CONSTANT".equals(d.code()))
-            .count();
-        assertEquals(0, flowReports);
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleFlagsSingleStatementBranchNarrowing() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                void m(boolean p) {
-                    if (p)
-                        if (p) {}
-                    else
-                        if (p) {}
-                }
-            }
-            """);
-
-        long flowReports = diagnostics.stream()
-            .filter(d -> "SEM_CONSTANT_CONDITIONAL_EXPRESSION_DATA_FLOW_CONSTANT".equals(d.code()))
-            .count();
-        assertEquals(2, flowReports);
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleFlagsLoopConditionFromKnownFact() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                void m() {
-                    boolean b = false;
-                    while (b) {}
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CONSTANT_CONDITIONAL_EXPRESSION_DATA_FLOW_CONSTANT".equals(d.code())));
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleDoesNotPreserveLoopFactWhenVariableIsUpdated() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                void m() {
-                    boolean b = true;
-                    for (; b; b = false) {
-                        if (b) {}
-                    }
-                }
-            }
-            """);
-
-        long flowReports = diagnostics.stream()
-            .filter(d -> "SEM_CONSTANT_CONDITIONAL_EXPRESSION_DATA_FLOW_CONSTANT".equals(d.code()))
-            .count();
-        assertEquals(1, flowReports);
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleDoesNotTreatNonFinalNamedValueAsCompileTimeConstant() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                static boolean DEBUG = false;
-
-                void m() {
-                    if (DEBUG) {}
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_CONSTANT_CONDITIONAL_EXPRESSION_COMPILE_TIME_CONSTANT".equals(d.code())));
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleProducesExpectedMessagesForEachRuleKind() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                static final boolean DEBUG = false;
-
-                void m(boolean p) {
-                    if (true) {}
-                    if (DEBUG) {}
-                    if (p) {
-                        if (p) {}
-                    }
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CONSTANT_CONDITIONAL_EXPRESSION_HARDCODED_LITERAL".equals(d.code())
-                && d.message().contains("'if' condition is always 'true'")));
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CONSTANT_CONDITIONAL_EXPRESSION_COMPILE_TIME_CONSTANT".equals(d.code())
-                && d.message().contains("'if' condition is always 'false'")));
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_CONSTANT_CONDITIONAL_EXPRESSION_DATA_FLOW_CONSTANT".equals(d.code())
-                && d.message().contains("'p' is known to be 'true'")
-                && d.message().contains("always 'true'")));
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleDoesNotDuplicateHardcodedAndCompileTimeReports() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                void m() {
-                    if (true) {}
-                }
-            }
-            """);
-
-        long reports = diagnostics.stream()
-            .filter(d -> d.code().startsWith("SEM_CONSTANT_CONDITIONAL_EXPRESSION"))
-            .count();
-        assertEquals(1, reports);
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleIgnoresWhileTrueIdiom() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                void m() {
-                    while (true) {
-                        if (System.currentTimeMillis() > 0) break;
-                    }
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().noneMatch(d -> "SEM_CONSTANT_CONDITIONAL_EXPRESSION_HARDCODED_LITERAL".equals(d.code())),
-            "while(true) should be ignored as an intentional infinite loop idiom");
-    }
-
-    @Test
-    void coreConstantConditionalExpressionRuleDoesNotFlagDynamicExpressions() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConstantConditionalExpressionInspection(), """
-            class Example {
-                boolean get() { return true; }
-                void m(boolean p) {
-                    if (p) {}
-                    if (get()) {}
-
-                    boolean changing = true;
-                    changing = get();
-                    if (changing) {}
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.isEmpty(), "Dynamic conditions should not be flagged as constant");
-    }
-
-    @Test
-    void coreOptionalGetWithoutIsPresentCheckRuleEmitsDiagnosticForPlainOptionalGet() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreOptionalGetWithoutIsPresentCheckInspection(), """
-            class Example {
-                String run(java.util.Optional<String> opt) {
-                    return opt.get();
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_OPTIONAL_GET_WITHOUT_IS_PRESENT_CHECK".equals(d.code())));
-    }
-
-    @Test
-    void coreOptionalGetWithoutIsPresentCheckRuleDoesNotEmitDiagnosticInsideIfPresentGuard() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreOptionalGetWithoutIsPresentCheckInspection(), """
-            class Example {
-                String run(java.util.Optional<String> opt) {
-                    if (opt.isPresent()) {
-                        return opt.get();
-                    }
-                    return "fallback";
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_OPTIONAL_GET_WITHOUT_IS_PRESENT_CHECK".equals(d.code())));
-    }
-
-    @Test
-    void coreOptionalGetWithoutIsPresentCheckRuleDoesNotEmitDiagnosticInsideNegatedElseGuard() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreOptionalGetWithoutIsPresentCheckInspection(), """
-            class Example {
-                String run(java.util.Optional<String> opt) {
-                    if (!opt.isPresent()) {
-                        return "fallback";
-                    } else {
-                        return opt.get();
-                    }
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_OPTIONAL_GET_WITHOUT_IS_PRESENT_CHECK".equals(d.code())));
-    }
-
-    @Test
-    void coreOptionalGetWithoutIsPresentCheckRuleDoesNotEmitDiagnosticInsideDoubleNegationGuard() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreOptionalGetWithoutIsPresentCheckInspection(), """
-            class Example {
-                String run(java.util.Optional<String> opt) {
-                    if (!!opt.isPresent()) {
-                        return opt.get();
-                    }
-                    return "fallback";
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_OPTIONAL_GET_WITHOUT_IS_PRESENT_CHECK".equals(d.code())));
-    }
-
-    @Test
-    void coreOptionalGetWithoutIsPresentCheckRuleDoesNotEmitDiagnosticInsideTripleNegationElseGuard() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreOptionalGetWithoutIsPresentCheckInspection(), """
-            class Example {
-                String run(java.util.Optional<String> opt) {
-                    if (!!!opt.isPresent()) {
-                        return "fallback";
-                    } else {
-                        return opt.get();
-                    }
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_OPTIONAL_GET_WITHOUT_IS_PRESENT_CHECK".equals(d.code())));
-    }
-
-    @Test
-    void coreOptionalGetWithoutIsPresentCheckRuleEmitsDiagnosticWhenDifferentOptionalIsGuarded() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreOptionalGetWithoutIsPresentCheckInspection(), """
-            class Example {
-                String run(java.util.Optional<String> left, java.util.Optional<String> right) {
-                    if (left.isPresent()) {
-                        return right.get();
-                    }
-                    return "fallback";
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_OPTIONAL_GET_WITHOUT_IS_PRESENT_CHECK".equals(d.code())));
-    }
-
-    @Test
-    void coreOptionalGetWithoutIsPresentCheckRuleEmitsDiagnosticOutsideIfPresentGuard() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreOptionalGetWithoutIsPresentCheckInspection(), """
-            class Example {
-                String run(java.util.Optional<String> opt) {
-                    if (opt.isPresent()) {
-                        System.out.println("present");
-                    }
-                    return opt.get();
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_OPTIONAL_GET_WITHOUT_IS_PRESENT_CHECK".equals(d.code())));
-    }
-
-    @Test
-    void coreOptionalGetWithoutIsPresentCheckRuleDoesNotEmitDiagnosticInsideWhilePresentGuard() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreOptionalGetWithoutIsPresentCheckInspection(), """
-            class Example {
-                void run(java.util.Optional<String> opt) {
-                    while (opt.isPresent()) {
-                        System.out.println(opt.get());
-                        break;
-                    }
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_OPTIONAL_GET_WITHOUT_IS_PRESENT_CHECK".equals(d.code())));
-    }
-
-    @Test
-    void coreOptionalGetWithoutIsPresentCheckRuleDoesNotEmitDiagnosticInsideForPresentGuard() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreOptionalGetWithoutIsPresentCheckInspection(), """
-            class Example {
-                void run(java.util.Optional<String> opt) {
-                    for (; opt.isPresent(); ) {
-                        System.out.println(opt.get());
-                        break;
-                    }
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_OPTIONAL_GET_WITHOUT_IS_PRESENT_CHECK".equals(d.code())));
-    }
-
-    @Test
-    void coreOptionalGetWithoutIsPresentCheckRuleEmitsDiagnosticInDoWhileBody() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreOptionalGetWithoutIsPresentCheckInspection(), """
-            class Example {
-                void run(java.util.Optional<String> opt) {
-                    do {
-                        System.out.println(opt.get());
-                    } while (opt.isPresent());
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_OPTIONAL_GET_WITHOUT_IS_PRESENT_CHECK".equals(d.code())));
-    }
-
-    @Test
-    void coreOptionalGetWithoutIsPresentCheckRuleDoesNotEmitDiagnosticInsideIfPresentCallback() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreOptionalGetWithoutIsPresentCheckInspection(), """
-            class Example {
-                void run(java.util.Optional<String> opt) {
-                    opt.ifPresent(value -> {
-                        System.out.println(opt.get());
-                    });
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_OPTIONAL_GET_WITHOUT_IS_PRESENT_CHECK".equals(d.code())));
-    }
-
-    @Test
-    void coreOptionalGetWithoutIsPresentCheckRuleEmitsDiagnosticForDifferentOptionalInsideIfPresentCallback() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreOptionalGetWithoutIsPresentCheckInspection(), """
-            class Example {
-                void run(java.util.Optional<String> left, java.util.Optional<String> right) {
-                    left.ifPresent(value -> {
-                        System.out.println(right.get());
-                    });
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_OPTIONAL_GET_WITHOUT_IS_PRESENT_CHECK".equals(d.code())));
-    }
-
-    @Test
-    void coreOptionalGetWithoutIsPresentCheckRuleEmitsDiagnosticOutsideIfPresentCallback() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreOptionalGetWithoutIsPresentCheckInspection(), """
-            class Example {
-                void run(java.util.Optional<String> opt) {
-                    opt.ifPresent(value -> {
-                        System.out.println(value);
-                    });
-                    System.out.println(opt.get());
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_OPTIONAL_GET_WITHOUT_IS_PRESENT_CHECK".equals(d.code())));
-    }
-
-    @Test
-    void coreAutoCloseableWithoutTryWithResourcesRuleEmitsDiagnosticForDirectConstructorAcquisition() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAutoCloseableWithoutTryWithResourcesInspection(), """
-            class Example {
-                static final class Resource implements AutoCloseable {
-                    public void close() {
-                    }
-                }
-
-                void run() {
-                    Resource resource = new Resource();
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES".equals(d.code())));
-    }
-
-    @Test
-    void coreAutoCloseableWithoutTryWithResourcesRuleEmitsDiagnosticForVarConstructorAcquisition() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAutoCloseableWithoutTryWithResourcesInspection(), """
-            class Example {
-                static final class Resource implements AutoCloseable {
-                    public void close() {
-                    }
-                }
-
-                void run() {
-                    var resource = new Resource();
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES".equals(d.code())));
-    }
-
-    @Test
-    void coreAutoCloseableWithoutTryWithResourcesRuleDoesNotEmitDiagnosticInsideTryWithResources() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAutoCloseableWithoutTryWithResourcesInspection(), """
-            class Example {
-                static final class Resource implements AutoCloseable {
-                    public void close() {
-                    }
-                }
-
-                void run() {
-                    try (Resource resource = new Resource()) {
-                        System.out.println(resource);
-                    }
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES".equals(d.code())));
-    }
-
-    @Test
-    void coreAutoCloseableWithoutTryWithResourcesRuleDoesNotEmitDiagnosticForDeclarationWithoutInitializer() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAutoCloseableWithoutTryWithResourcesInspection(), """
-            class Example {
-                static final class Resource implements AutoCloseable {
-                    public void close() {
-                    }
-                }
-
-                void run() {
-                    Resource resource;
-                    resource = new Resource();
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES".equals(d.code())));
-    }
-
-    @Test
-    void coreAutoCloseableWithoutTryWithResourcesRuleDoesNotEmitDiagnosticForFieldDeclaration() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAutoCloseableWithoutTryWithResourcesInspection(), """
-            class Example {
-                static final class Resource implements AutoCloseable {
-                    public void close() {
-                    }
-                }
-
-                private final Resource resource = new Resource();
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES".equals(d.code())));
-    }
-
-    @Test
-    void coreAutoCloseableWithoutTryWithResourcesRuleDoesNotEmitDiagnosticForAliasInitializer() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAutoCloseableWithoutTryWithResourcesInspection(), """
-            class Example {
-                static final class Resource implements AutoCloseable {
-                    public void close() {
-                    }
-                }
-
-                void run(Resource existing) {
-                    Resource alias = existing;
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES".equals(d.code())));
-    }
-
-    @Test
-    void coreAutoCloseableWithoutTryWithResourcesRuleDoesNotEmitDiagnosticForFieldAccessInitializer() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAutoCloseableWithoutTryWithResourcesInspection(), """
-            class Example {
-                static final class Resource implements AutoCloseable {
-                    public void close() {
-                    }
-                }
-
-                private final Resource shared = null;
-
-                void run() {
-                    Resource alias = this.shared;
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES".equals(d.code())));
-    }
-
-    @Test
-    void coreAutoCloseableWithoutTryWithResourcesRuleEmitsDiagnosticForOpenMethodFactory() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAutoCloseableWithoutTryWithResourcesInspection(), """
-            class Example {
-                static final class Resource implements AutoCloseable {
-                    public void close() {
-                    }
-                }
-
-                Resource openResource() {
-                    return new Resource();
-                }
-
-                void run() {
-                    Resource resource = openResource();
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES".equals(d.code())));
-    }
-
-    @Test
-    void coreAutoCloseableWithoutTryWithResourcesRuleDoesNotEmitDiagnosticForMethodFactoryOutsideHeuristic() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAutoCloseableWithoutTryWithResourcesInspection(), """
-            class Example {
-                static final class Resource implements AutoCloseable {
-                    public void close() {
-                    }
-                }
-
-                Resource buildResource() {
-                    return new Resource();
-                }
-
-                void run() {
-                    Resource resource = buildResource();
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES".equals(d.code())));
-    }
-
-    @Test
-    void coreAutoCloseableWithoutTryWithResourcesRuleDoesNotEmitDiagnosticForOpenMethodReturningNonCloseable() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAutoCloseableWithoutTryWithResourcesInspection(), """
-            class Example {
-                Object openValue() {
-                    return new Object();
-                }
-
-                void run() {
-                    Object value = openValue();
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES".equals(d.code())));
-    }
-
-    @Test
-    void coreAutoCloseableWithoutTryWithResourcesRuleEmitsDiagnosticForConditionalFactoryBranch() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAutoCloseableWithoutTryWithResourcesInspection(), """
-            class Example {
-                static final class Resource implements AutoCloseable {
-                    public void close() {
-                    }
-                }
-
-                Resource openResource() {
-                    return new Resource();
-                }
-
-                void run(boolean flag, Resource existing) {
-                    Resource resource = flag ? existing : openResource();
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES".equals(d.code())));
-    }
-
-    @Test
-    void coreAutoCloseableWithoutTryWithResourcesRuleDoesNotEmitDiagnosticForConditionalAliases() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAutoCloseableWithoutTryWithResourcesInspection(), """
-            class Example {
-                static final class Resource implements AutoCloseable {
-                    public void close() {
-                    }
-                }
-
-                void run(boolean flag, Resource left, Resource right) {
-                    Resource resource = flag ? left : right;
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES".equals(d.code())));
-    }
-
-    @Test
-    void coreAutoCloseableWithoutTryWithResourcesRuleEmitsDiagnosticForCastWrappedConstructorAcquisition() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreAutoCloseableWithoutTryWithResourcesInspection(), """
-            class Example {
-                static final class Resource implements AutoCloseable {
-                    public void close() {
-                    }
-                }
-
-                void run() {
-                    Resource resource = (Resource) new Resource();
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_AUTO_CLOSEABLE_WITHOUT_TRY_WITH_RESOURCES".equals(d.code())));
-    }
-
-    @Test
-    void coreInfiniteRecursionRuleEmitsDiagnosticForDirectRecursiveReturn() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInfiniteRecursionInspection(), """
-            class Example {
-                int run() {
-                    return run();
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_INFINITE_RECURSION".equals(d.code())));
-    }
-
-    @Test
-    void coreInfiniteRecursionRuleEmitsDiagnosticForDirectRecursiveExpressionStatement() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInfiniteRecursionInspection(), """
-            class Example {
-                void run() {
-                    run();
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_INFINITE_RECURSION".equals(d.code())));
-    }
-
-    @Test
-    void coreInfiniteRecursionRuleEmitsDiagnosticWhenBothIfBranchesRecurse() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInfiniteRecursionInspection(), """
-            class Example {
-                int run(boolean flag) {
-                    if (flag) {
-                        return run(flag);
-                    } else {
-                        return run(flag);
-                    }
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_INFINITE_RECURSION".equals(d.code())));
-    }
-
-    @Test
-    void coreInfiniteRecursionRuleDoesNotEmitDiagnosticWhenBaseCaseReturns() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInfiniteRecursionInspection(), """
-            class Example {
-                int run(int n) {
-                    if (n == 0) {
-                        return 0;
-                    }
-                    return run(n - 1);
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_INFINITE_RECURSION".equals(d.code())));
-    }
-
-    @Test
-    void coreInfiniteRecursionRuleDoesNotEmitDiagnosticForLambdaContainedSelfCall() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInfiniteRecursionInspection(), """
-            class Example {
-                void run() {
-                    Runnable action = () -> run();
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_INFINITE_RECURSION".equals(d.code())));
-    }
-
-    @Test
-    void coreInfiniteRecursionRuleDoesNotEmitDiagnosticForConditionalSingleBranchRecursion() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInfiniteRecursionInspection(), """
-            class Example {
-                void run(boolean flag) {
-                    if (flag) {
-                        run(flag);
-                    }
-                    System.out.println("done");
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_INFINITE_RECURSION".equals(d.code())));
-    }
-
-    @Test
-    void coreInfiniteRecursionRuleDoesNotEmitDiagnosticForDifferentOverloadCall() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreInfiniteRecursionInspection(), """
-            class Example {
-                int run() {
-                    return run(1);
-                }
-
-                int run(int value) {
-                    return value;
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_INFINITE_RECURSION".equals(d.code())));
-    }
-
-    @Test
-    void coreBigDecimalEqualsRuleEmitsDiagnosticForBigDecimalEqualsCall() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreBigDecimalEqualsInspection(), """
-            class Example {
-                boolean same(java.math.BigDecimal left, java.math.BigDecimal right) {
-                    return left.equals(right);
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_BIG_DECIMAL_EQUALS".equals(d.code())));
-    }
-
-    @Test
-    void coreBigDecimalEqualsRuleEmitsDiagnosticForImportedBigDecimalEqualsCall() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreBigDecimalEqualsInspection(), """
-            import java.math.BigDecimal;
-
-            class Example {
-                boolean same(BigDecimal left, BigDecimal right) {
-                    return left.equals(right);
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_BIG_DECIMAL_EQUALS".equals(d.code())));
-    }
-
-    @Test
-    void coreBigDecimalEqualsRuleEmitsDiagnosticForBigDecimalLiteralEqualsCall() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreBigDecimalEqualsInspection(), """
-            class Example {
-                boolean same() {
-                    return new java.math.BigDecimal("1.0").equals(new java.math.BigDecimal("1.00"));
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_BIG_DECIMAL_EQUALS".equals(d.code())));
-    }
-
-    @Test
-    void coreBigDecimalEqualsRuleDoesNotEmitDiagnosticForCompareToEqualityCheck() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreBigDecimalEqualsInspection(), """
-            class Example {
-                boolean same(java.math.BigDecimal left, java.math.BigDecimal right) {
-                    return left.compareTo(right) == 0;
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_BIG_DECIMAL_EQUALS".equals(d.code())));
-    }
-
-    @Test
-    void coreBigDecimalEqualsRuleDoesNotEmitDiagnosticForNonBigDecimalEqualsCall() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreBigDecimalEqualsInspection(), """
-            class Example {
-                boolean same(String left, String right) {
-                    return left.equals(right);
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_BIG_DECIMAL_EQUALS".equals(d.code())));
-    }
-
-    @Test
-    void coreBigDecimalEqualsRuleEmitsDiagnosticWhenArgumentIsBigDecimalSubtype() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreBigDecimalEqualsInspection(), """
-            class CustomBigDecimal extends java.math.BigDecimal {
-                CustomBigDecimal(String value) {
-                    super(value);
-                }
-            }
-
-            class Example {
-                boolean same(java.math.BigDecimal left, CustomBigDecimal right) {
-                    return left.equals(right);
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_BIG_DECIMAL_EQUALS".equals(d.code())));
-    }
-
-    @Test
-    void coreBigDecimalEqualsRuleDoesNotEmitDiagnosticWhenArgumentIsNotBigDecimal() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreBigDecimalEqualsInspection(), """
-            class Example {
-                boolean same(java.math.BigDecimal value, Object other) {
-                    return value.equals(other);
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_BIG_DECIMAL_EQUALS".equals(d.code())));
-    }
-
-    @Test
-    void coreBigDecimalEqualsRuleEmitsDiagnosticForParenthesizedBigDecimalEqualsCall() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreBigDecimalEqualsInspection(), """
-            class Example {
-                boolean same(java.math.BigDecimal left, java.math.BigDecimal right) {
-                    return (left).equals((right));
-                }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_BIG_DECIMAL_EQUALS".equals(d.code())));
-    }
-
-    @Test
-    void coreSerializationRuleEmitsDiagnosticForDirectAncestorWithoutNoArgConstructor() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreSerializableClassWithUnconstructableAncestorInspection(), """
-            import java.io.Serializable;
-
-            class Base {
-                Base(int value) {}
-            }
-
-            class Child extends Base implements Serializable {
-                Child() { super(1); }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_SERIALIZABLE_CLASS_WITH_UNCONSTRUCTABLE_ANCESTOR".equals(d.code())));
-    }
-
-    @Test
-    void coreSerializationRuleEmitsDiagnosticForIndirectNonSerializableAncestor() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreSerializableClassWithUnconstructableAncestorInspection(), """
-            import java.io.Serializable;
-
-            class Base {
-                Base(String value) {}
-            }
-
-            class Mid extends Base implements Serializable {
-                Mid() { super("x"); }
-            }
-
-            class Leaf extends Mid implements Serializable {
-                Leaf() {}
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_SERIALIZABLE_CLASS_WITH_UNCONSTRUCTABLE_ANCESTOR".equals(d.code())));
-    }
-
-    @Test
-    void coreSerializationRuleEmitsDiagnosticForPrivateNoArgConstructor() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreSerializableClassWithUnconstructableAncestorInspection(), """
-            import java.io.Serializable;
-
-            class Base {
-                private Base() {}
-            }
-
-            class Child extends Base implements Serializable {
-                Child() { super(); }
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d ->
-            "SEM_SERIALIZABLE_CLASS_WITH_UNCONSTRUCTABLE_ANCESTOR".equals(d.code())));
-    }
-
-    @Test
-    void coreSerializationRuleDoesNotEmitDiagnosticForImplicitDefaultConstructor() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreSerializableClassWithUnconstructableAncestorInspection(), """
-            import java.io.Serializable;
-
-            class Base {
-            }
-
-            class Child extends Base implements Serializable {
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_SERIALIZABLE_CLASS_WITH_UNCONSTRUCTABLE_ANCESTOR".equals(d.code())));
-    }
-
-    @Test
-    void coreSerializationRuleDoesNotEmitDiagnosticForAccessibleProtectedNoArgConstructor() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreSerializableClassWithUnconstructableAncestorInspection(), """
-            import java.io.Serializable;
-
-            class Base {
-                protected Base() {}
-            }
-
-            class Child extends Base implements Serializable {
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_SERIALIZABLE_CLASS_WITH_UNCONSTRUCTABLE_ANCESTOR".equals(d.code())));
-    }
-
-    @Test
-    void coreSerializationRuleDoesNotEmitDiagnosticForNestedAncestorImplicitPackagePrivateNoArgConstructor() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreSerializableClassWithUnconstructableAncestorInspection(), """
-            import java.io.Serializable;
-
-            class Outer {
-                static class Base {
-                }
-            }
-
-            class Child extends Outer.Base implements Serializable {
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_SERIALIZABLE_CLASS_WITH_UNCONSTRUCTABLE_ANCESTOR".equals(d.code())));
-    }
-
-    @Test
-    void coreSerializationRuleDoesNotEmitDiagnosticForNonSerializableClass() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreSerializableClassWithUnconstructableAncestorInspection(), """
-            class Base {
-                Base(int value) {}
-            }
-
-            class Child extends Base {
-                Child() { super(1); }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d ->
-            "SEM_SERIALIZABLE_CLASS_WITH_UNCONSTRUCTABLE_ANCESTOR".equals(d.code())));
-    }
-
-    @Test
-    void coreInheritanceRuleEmitsDiagnosticForInterfaceRedundantThroughSuperclass() {
+    public void coreInheritanceRuleEmitsDiagnosticForInterfaceRedundantThroughSuperclass() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreRedundantInterfaceDeclarationInspection(), """
             interface Worker {}
             class Base implements Worker {}
@@ -3810,7 +2460,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreInheritanceRuleEmitsDiagnosticForInterfaceRedundantThroughSiblingInterface() {
+    public void coreInheritanceRuleEmitsDiagnosticForInterfaceRedundantThroughSiblingInterface() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreRedundantInterfaceDeclarationInspection(), """
             interface Base {}
             interface Derived extends Base {}
@@ -3821,7 +2471,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreInheritanceRuleEmitsDiagnosticForSuperinterfaceRedundantThroughAnotherSuperinterface() {
+    public void coreInheritanceRuleEmitsDiagnosticForSuperinterfaceRedundantThroughAnotherSuperinterface() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreRedundantInterfaceDeclarationInspection(), """
             interface Base {}
             interface Derived extends Base {}
@@ -3832,7 +2482,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreInheritanceRuleEmitsDiagnosticForDuplicateImplementedInterface() {
+    public void coreInheritanceRuleEmitsDiagnosticForDuplicateImplementedInterface() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreRedundantInterfaceDeclarationInspection(), """
             interface Worker {}
             class Example implements Worker, Worker {}
@@ -3842,7 +2492,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreInheritanceRuleEmitsDiagnosticForDuplicateExtendedInterface() {
+    public void coreInheritanceRuleEmitsDiagnosticForDuplicateExtendedInterface() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreRedundantInterfaceDeclarationInspection(), """
             interface Worker {}
             interface Example extends Worker, Worker {}
@@ -3851,9 +2501,775 @@ class CoreInspectionRulesTest {
         assertTrue(diagnostics.stream().anyMatch(d -> "SEM_REDUNDANT_INTERFACE_DECLARATION".equals(d.code())));
     }
 
+    @Test
+    public void realFeatureEnvyMapEntryStreamChainRetainsItsKeyType() throws Exception {
+        Path sourceRoot = Path.of("src/main/java").toAbsolutePath().normalize();
+        Path sourceFile = sourceRoot.resolve(
+            "dev/railroadide/railroad/ide/diagnostics/inspections/CoreFeatureEnvyInspection.java");
+        String source = Files.readString(sourceFile);
+        JavaSymbolIndex symbolIndex = new CompositeJavaSymbolIndex(List.of(
+            new JavaProjectSemanticIndexer().build(sourceRoot),
+            JavaJdkSymbolIndex.fromCurrentRuntime()));
+
+        List<SemanticDiagnostic> diagnostics = runProvider(
+            new CoreAssignmentInspection(), sourceFile, source, symbolIndex);
+
+        assertFalse(
+            diagnostics.stream().anyMatch(diagnostic -> "SEM_INCOMPATIBLE_ASSIGNMENT".equals(diagnostic.code())),
+            () -> diagnostics.stream().map(SemanticDiagnostic::message).collect(Collectors.joining("\n")));
+
+        Path parserFile = sourceRoot.resolve(
+            "dev/railroadide/railroad/ide/sst/impl/java/JavaGreenParser.java");
+        String parserSource = Files.readString(parserFile);
+        List<SemanticDiagnostic> parserDiagnostics = runProvider(
+            new CoreAssignmentInspection(), parserFile, parserSource, symbolIndex);
+        assertFalse(
+            parserDiagnostics.stream().anyMatch(diagnostic -> "SEM_INCOMPATIBLE_ASSIGNMENT".equals(diagnostic.code())
+                && diagnostic.message().contains("JavaTokenType")),
+            () -> parserDiagnostics.stream().map(SemanticDiagnostic::message).collect(Collectors.joining("\n")));
+
+        Path indexerFile = sourceRoot.resolve(
+            "dev/railroadide/railroad/ide/language/impl/index/JavaProjectLanguageIndexer.java");
+        String indexerSource = Files.readString(indexerFile);
+        List<SemanticDiagnostic> indexerDiagnostics = runProvider(
+            new CoreAssignmentInspection(), indexerFile, indexerSource, symbolIndex);
+        assertFalse(
+            indexerDiagnostics.stream().anyMatch(diagnostic -> "SEM_INCOMPATIBLE_ASSIGNMENT".equals(diagnostic.code())),
+            () -> indexerDiagnostics.stream().map(SemanticDiagnostic::message).collect(Collectors.joining("\n")));
+
+        Path gitLocatorFile = sourceRoot.resolve(
+            "dev/railroadide/railroad/vcs/git/util/GitLocator.java");
+        String gitLocatorSource = Files.readString(gitLocatorFile);
+        List<SemanticDiagnostic> gitLocatorDiagnostics = runProvider(
+            new CoreAssignmentInspection(), gitLocatorFile, gitLocatorSource, symbolIndex);
+        assertFalse(
+            gitLocatorDiagnostics.stream()
+                .anyMatch(diagnostic -> "SEM_INCOMPATIBLE_ASSIGNMENT".equals(diagnostic.code())),
+            () -> gitLocatorDiagnostics.stream().map(SemanticDiagnostic::message).collect(Collectors.joining("\n")));
+
+        Path formComponentFile = sourceRoot.resolve(
+            "dev/railroadide/railroad/form/FormComponent.java");
+        String formComponentSource = Files.readString(formComponentFile);
+        List<SemanticDiagnostic> formComponentDiagnostics = runProvider(
+            new CoreAssignmentInspection(), formComponentFile, formComponentSource, symbolIndex);
+        assertFalse(
+            formComponentDiagnostics.stream()
+                .anyMatch(diagnostic -> "SEM_INCOMPATIBLE_ASSIGNMENT".equals(diagnostic.code())
+                    && diagnostic.message().contains("ValidationResult")),
+            () -> formComponentDiagnostics.stream().map(SemanticDiagnostic::message).collect(Collectors.joining("\n")));
+    }
 
     @Test
-    void coreInheritanceRuleDoesNotEmitDiagnosticForIndependentInterfaces() {
+    public void realDialogBuilderCastsConditionalsAndStreamChainResolve() throws Exception {
+        Path sourceRoot = Path.of("src/main/java").toAbsolutePath().normalize();
+        Path sourcePath = sourceRoot.resolve("dev/railroadide/railroad/window/DialogBuilder.java").normalize();
+        Path compiledClasses = Path.of("build/classes/java/main").toAbsolutePath().normalize();
+        JavaSymbolIndex symbolIndex = new CompositeJavaSymbolIndex(List.of(
+            new JavaProjectSemanticIndexer().build(sourceRoot),
+            JavaLibrarySymbolIndex.build(List.of(compiledClasses)),
+            JavaJdkSymbolIndex.fromCurrentRuntime()));
+        String source = Files.readString(sourcePath);
+
+        List<SemanticDiagnostic> diagnostics = new ArrayList<>();
+        diagnostics.addAll(runProvider(new CoreCallResolutionInspection(), sourcePath, source, symbolIndex));
+        diagnostics.addAll(runProvider(new CoreAssignmentInspection(), sourcePath, source, symbolIndex));
+
+        assertFalse(diagnostics.stream().anyMatch(diagnostic -> Set.of(
+            "Cannot resolve call 'toList'",
+            "Cannot assign 'boolean' to 'java.lang.Runnable'",
+            "Cannot assign 'javafx.scene.Node' to 'javafx.scene.layout.VBox'",
+            "Cannot assign 'javafx.scene.Node' to 'javafx.scene.layout.HBox'").contains(diagnostic.message())),
+            () -> diagnostics.stream().map(SemanticDiagnostic::message).collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void switchExpressionsAndEnumLabelsResolve() {
+        String source = """
+            import java.util.function.Consumer;
+
+            class Base {
+                void touch() {}
+            }
+            class Derived extends Base {}
+            enum Kind { INFO, ERROR }
+            class Box {
+                Box(String value) {}
+            }
+            class Example {
+                void accept(Consumer<? super String> consumer) {}
+
+                void run(boolean flag, Kind kind) {
+                    var nullable = flag ? new Base() : null;
+                    nullable.touch();
+                    var box = new Box(switch (kind) {
+                        case INFO -> "info";
+                        case ERROR -> "error";
+                    });
+                    accept(text -> text.length());
+                }
+            }
+            """;
+
+        JavaSymbolIndex symbolIndex = JavaJdkSymbolIndex.fromCurrentRuntime();
+        Path sourcePath = Path.of("Example.java").toAbsolutePath().normalize();
+        List<SemanticDiagnostic> diagnostics = new ArrayList<>();
+        diagnostics.addAll(runProvider(new CoreCallResolutionInspection(), sourcePath, source, symbolIndex));
+        diagnostics.addAll(runProvider(new CoreTypeResolutionInspection(), sourcePath, source, symbolIndex));
+        diagnostics.addAll(runProvider(new CoreNameResolutionInspection(), sourcePath, source, symbolIndex));
+
+        assertFalse(diagnostics.stream().anyMatch(diagnostic -> Set.of(
+            "Cannot resolve call 'Box'",
+            "Cannot resolve call 'length'",
+            "Cannot resolve call 'touch'",
+            "Cannot resolve type 'INFO'",
+            "Cannot resolve type 'ERROR'",
+            "Cannot resolve name 'INFO'",
+            "Cannot resolve name 'ERROR'").contains(diagnostic.message())),
+            () -> diagnostics.stream().map(SemanticDiagnostic::message).collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void realAlertBuilderVarAndJavaFxLambdaReceiversResolve() throws Exception {
+        Path sourceRoot = Path.of("src/main/java").toAbsolutePath().normalize();
+        Path sourcePath = sourceRoot.resolve("dev/railroadide/railroad/window/AlertBuilder.java").normalize();
+        List<Path> runtimeClasspath = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
+            .map(Path::of)
+            .filter(Files::exists)
+            .toList();
+        JavaSymbolIndex symbolIndex = new CompositeJavaSymbolIndex(List.of(
+            new JavaProjectSemanticIndexer().build(sourceRoot),
+            JavaLibrarySymbolIndex.build(runtimeClasspath),
+            JavaJdkSymbolIndex.fromCurrentRuntime()));
+        String source = Files.readString(sourcePath);
+
+        List<SemanticDiagnostic> diagnostics = new ArrayList<>();
+        diagnostics.addAll(runProvider(new CoreCallResolutionInspection(), sourcePath, source, symbolIndex));
+        diagnostics.addAll(runProvider(new CoreNameResolutionInspection(), sourcePath, source, symbolIndex));
+
+        assertFalse(diagnostics.stream().anyMatch(diagnostic -> Set.of(
+            "Cannot resolve call 'hide'",
+            "Cannot resolve call 'getCode'",
+            "Cannot resolve call 'consume'",
+            "Cannot resolve call 'setOnCloseRequest'",
+            "Cannot resolve name 'INFO'",
+            "Cannot resolve name 'SUCCESS'",
+            "Cannot resolve name 'WARNING'",
+            "Cannot resolve name 'ERROR'").contains(diagnostic.message())),
+            () -> diagnostics.stream().map(SemanticDiagnostic::message).collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void realFluentBuildersAndSemanticNodeAccessorsResolve() throws Exception {
+        Path sourceRoot = Path.of("src/main/java").toAbsolutePath().normalize();
+        List<Path> runtimeClasspath = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
+            .map(Path::of)
+            .filter(Files::exists)
+            .toList();
+        JavaSymbolIndex symbolIndex = new CompositeJavaSymbolIndex(List.of(
+            new JavaProjectSemanticIndexer().build(sourceRoot),
+            JavaLibrarySymbolIndex.build(runtimeClasspath),
+            JavaJdkSymbolIndex.fromCurrentRuntime()));
+        List<Path> sourcePaths = List.of(
+            sourceRoot.resolve("dev/railroadide/railroad/vcs/git/GitCommands.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/diagnostics/inspections/CoreAccessibilityInspection.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/runconfig/defaults/data/GradleRunConfigurationData.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/language/impl/index/JavaAnalysisContextProvider.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/ui/ImageViewerPane.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/runconfig/RunConfigurationManager.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/runconfig/ui/RunConfigurationEditorPane.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/gradle/ui/deps/GradleDependenciesPane.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/ui/git/commit/details/GitCommitCherryPickButton.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/gradle/ui/deps/GradleDependencyTreeBuilder.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/gradle/ui/task/GradleTaskTreeBuilder.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/diagnostics/inspections/CoreImportInspection.java"),
+            sourceRoot
+                .resolve("dev/railroadide/railroad/ide/diagnostics/inspections/CoreNameResolutionInspection.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/projectexplorer/PathTreeCell.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/projectexplorer/ProjectExplorerPane.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/ui/git/commit/changes/FileItem.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/ui/JavaCodeEditorPane.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/ui/setup/RunControlsPane.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/java/cli/impl/JavadocCLIBuilder.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/project/MappingChannelRegistry.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/project/onboarding/step/OnboardingFormStep.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/form/impl/CheckBoxComponent.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/form/impl/ComboBoxComponent.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/form/impl/DirectoryChooserComponent.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/form/impl/FileChooserComponent.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/form/impl/RadioButtonGroupComponent.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/form/impl/TextAreaComponent.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/form/impl/TextFieldComponent.java"));
+
+        List<SemanticDiagnostic> diagnostics = new ArrayList<>();
+        for (Path sourcePath : sourcePaths) {
+            String source = Files.readString(sourcePath);
+            if (sourcePath.toString().contains("form" + File.separator + "impl")) {
+                diagnostics.addAll(runProviders(List.of(
+                    new CoreCallResolutionInspection(),
+                    new CoreNameResolutionInspection(),
+                    new CoreMemberResolutionInspection(),
+                    new CoreAccessibilityInspection()), sourcePath, source, symbolIndex));
+            } else {
+                diagnostics.addAll(runProvider(
+                    new CoreCallResolutionInspection(), sourcePath, source, symbolIndex));
+            }
+        }
+
+        assertFalse(diagnostics.stream().anyMatch(diagnostic -> Set.of(
+            "SEM_UNRESOLVED_CALL",
+            "SEM_UNRESOLVED_NAME",
+            "SEM_UNRESOLVED_MEMBER",
+            "SEM_INACCESSIBLE_MEMBER").contains(diagnostic.code())),
+            () -> diagnostics.stream()
+                .map(diagnostic -> diagnostic.startOffset() + " " + diagnostic.message())
+                .collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void realExportedResolutionAndAccessibilityErrorsAreAbsent() throws Exception {
+        Path sourceRoot = Path.of("src/main/java").toAbsolutePath().normalize();
+        List<Path> runtimeClasspath = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
+            .map(Path::of)
+            .filter(Files::exists)
+            .toList();
+        JavaSymbolIndex symbolIndex = new CompositeJavaSymbolIndex(List.of(
+            new JavaProjectSemanticIndexer().build(sourceRoot),
+            JavaLibrarySymbolIndex.build(runtimeClasspath),
+            JavaJdkSymbolIndex.fromCurrentRuntime()));
+        List<Path> sourcePaths = List.of(
+            sourceRoot.resolve("dev/railroadide/railroad/form/impl/CheckBoxComponent.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/form/impl/ComboBoxComponent.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/form/impl/DirectoryChooserComponent.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/form/impl/FileChooserComponent.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/form/impl/RadioButtonGroupComponent.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/form/impl/TextAreaComponent.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/form/impl/TextFieldComponent.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/form/ui/FormDirectoryChooser.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/form/ui/FormFileChooser.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/gradle/ui/deps/GradleDependencyTreeBuilder.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/gradle/ui/task/GradleTaskTreeBuilder.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/classparser/ClassStubVisitor.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/classparser/Type.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/diagnostics/inspections/CoreImportInspection.java"),
+            sourceRoot
+                .resolve("dev/railroadide/railroad/ide/diagnostics/inspections/CoreNameResolutionInspection.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/diagnostics/JavaDiagnosticsProvider.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/diagnostics/JdtDiagnosticsProvider.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/projectexplorer/PathTreeCell.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/projectexplorer/ProjectExplorerPane.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/projectexplorer/task/SearchTask.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/projectexplorer/task/WatchTask.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/runconfig/defaults/ShellScriptRunConfigurationType.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/runconfig/ui/form/RunConfigurationPickerComponent.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/sst/impl/java/JavaLexerSnapshot.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/ui/codeeditor/CodeEditorPane.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/ui/git/commit/changes/FileItem.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/ui/JavaCodeEditorPane.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/ui/setup/RunControlsPane.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/java/cli/impl/JavadocCLIBuilder.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/plugin/spi/inspection/JavaRuleContext.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/project/MappingChannelRegistry.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/project/onboarding/step/OnboardingFormStep.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/settings/handler/SettingsHandler.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/settings/Settings.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/switchboard/repositories/MinecraftVersionRepository.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/switchboard/SwitchboardClient.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/utility/ImageUtils.java"),
+            Path.of("src/test/java/dev/railroadide/railroad/plugin/PluginManagerTest.java").toAbsolutePath()
+                .normalize());
+        Set<String> errorCodes = Set.of(
+            "SEM_UNRESOLVED_MEMBER",
+            "SEM_INACCESSIBLE_MEMBER",
+            "SEM_UNRESOLVED_TYPE",
+            "SEM_UNRESOLVED_CALL",
+            "SEM_UNRESOLVED_NAME",
+            "SEM_INACCESSIBLE_CALL");
+        List<JavaInspectionRuleProvider> providers = List.of(
+            new CoreMemberResolutionInspection(),
+            new CoreTypeResolutionInspection(),
+            new CoreCallResolutionInspection(),
+            new CoreNameResolutionInspection(),
+            new CoreAccessibilityInspection());
+
+        List<String> errors = new ArrayList<>();
+        for (Path sourcePath : sourcePaths) {
+            List<SemanticDiagnostic> diagnostics = runProviders(
+                providers, sourcePath, Files.readString(sourcePath), symbolIndex);
+            diagnostics.stream()
+                .filter(diagnostic -> errorCodes.contains(diagnostic.code()))
+                .map(diagnostic -> sourceRoot.relativize(sourcePath) + ":"
+                    + diagnostic.startOffset() + " " + diagnostic.code() + " " + diagnostic.message())
+                .forEach(errors::add);
+        }
+
+        assertTrue(errors.isEmpty(), () -> String.join("\n", errors));
+    }
+
+    @Test
+    public void realTryWithResourcesCatchesCoverInitializationAndCloseExceptions() throws Exception {
+        Path sourceRoot = Path.of("src/main/java").toAbsolutePath().normalize();
+        List<Path> runtimeClasspath = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
+            .map(Path::of)
+            .filter(Files::exists)
+            .toList();
+        JavaSymbolIndex symbolIndex = new CompositeJavaSymbolIndex(List.of(
+            new JavaProjectSemanticIndexer().build(sourceRoot),
+            JavaLibrarySymbolIndex.build(runtimeClasspath),
+            JavaJdkSymbolIndex.fromCurrentRuntime()));
+        List<Path> sourcePaths = List.of(
+            sourceRoot.resolve("dev/railroadide/railroad/utility/FileUtils.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/project/onboarding/ProjectValidators.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/diagnostics/ProjectDiagnosticsScanner.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/sst/project/JavaLibrarySymbolIndex.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/plugin/PluginManager.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/sst/project/JavaProjectSemanticPersistence.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/switchboard/cache/impl/SqlCacheManager.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/plugin/spi/secure_storage/SecureTokenStore.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/switchboard/cache/impl/JsonCacheManager.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/project/minecraft/pistonmeta/Download.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/theme/ThemeDownloadManager.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/indexing/Indexes.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/java/JDKManager.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/gradle/service/impl/ToolingGradleExecutionService.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/utility/UrlUtils.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/java/JDKUtils.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/projectexplorer/PathTreeItem.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/settings/Setting.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/utility/GitUtils.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/utility/network/check/HTTPCheck.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/switchboard/SwitchboardClient.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/theme/ThemeManager.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/plugin/PluginLoader.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/gradle/service/impl/ToolingGradleModelService.java"),
+            sourceRoot
+                .resolve("dev/railroadide/railroad/ide/language/impl/index/JavaLanguageIndexContextContributor.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/projectexplorer/task/WatchTask.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/project/facet/detector/JavaFacetDetector.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/localization/L18n.java"),
+            sourceRoot
+                .resolve("dev/railroadide/railroad/project/onboarding/creation/service/ToolingGradleService.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/project/data/ProjectDataStore.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/ui/setup/TerminalFactory.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/runconfig/RunConfiguration.java"),
+            sourceRoot
+                .resolve("dev/railroadide/railroad/ide/runconfig/defaults/JavaApplicationRunConfigurationType.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/sst/project/JavaJdkSymbolIndex.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/plugin/defaults/FileSystemDocument.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/sst/project/JavaProjectSemanticIndexer.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/language/index/ProjectLanguageIndexService.java"),
+            Path.of("src/test/java/dev/railroadide/railroad/ide/sst/impl/java/JavaParserTestSupport.java")
+                .toAbsolutePath().normalize(),
+            Path.of("src/test/java/dev/railroadide/railroad/ide/sst/impl/java/JavaLexerTest.java").toAbsolutePath()
+                .normalize(),
+            Path.of("src/test/java/dev/railroadide/railroad/plugin/PluginManagerTest.java").toAbsolutePath()
+                .normalize(),
+            Path.of("src/test/java/dev/railroadide/railroad/ide/sst/project/ProjectLanguageIndexServiceTest.java")
+                .toAbsolutePath().normalize(),
+            Path.of(
+                "src/test/resources/dev/railroadide/railroad/ide/sst/impl/java/corpus/valid/06_statements_control_flow.java")
+                .toAbsolutePath().normalize());
+
+        List<String> unhandled = new ArrayList<>();
+        for (Path sourcePath : sourcePaths) {
+            List<SemanticDiagnostic> diagnostics = runProvider(
+                new CoreExceptionInspection(), sourcePath, Files.readString(sourcePath), symbolIndex);
+            diagnostics.stream()
+                .filter(diagnostic -> "SEM_UNCAUGHT_CHECKED_EXCEPTION".equals(diagnostic.code()))
+                .map(diagnostic -> sourceRoot.relativize(sourcePath) + ":"
+                    + diagnostic.startOffset() + " " + diagnostic.message())
+                .forEach(unhandled::add);
+        }
+
+        assertTrue(unhandled.isEmpty(), () -> String.join("\n", unhandled));
+    }
+
+    @Test
+    public void realGenericPipelinesDoNotReportIncompatibleAssignments() throws Exception {
+        Path sourceRoot = Path.of("src/main/java").toAbsolutePath().normalize();
+        List<Path> runtimeClasspath = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
+            .map(Path::of)
+            .filter(Files::exists)
+            .toList();
+        JavaSymbolIndex symbolIndex = new CompositeJavaSymbolIndex(List.of(
+            new JavaProjectSemanticIndexer().build(sourceRoot),
+            JavaLibrarySymbolIndex.build(runtimeClasspath),
+            JavaJdkSymbolIndex.fromCurrentRuntime()));
+        List<Path> sourcePaths = List.of(
+            sourceRoot.resolve("dev/railroadide/railroad/form/FormSection.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/form/impl/RadioButtonGroupComponent.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/language/impl/index/JavaAnalysisContextProvider.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/language/index/ProjectLanguageIndexService.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/projectexplorer/dialog/CreateFileDialog.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/signature/JavaSignatureHelpProvider.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/ui/setup/PaneIconBarFactory.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/ui/setup/RunControlsPane.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/plugin/spi/inspection/JavaRuleContext.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/project/onboarding/impl/NeoforgeProjectOnboarding.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/project/onboarding/impl/ForgeProjectOnboarding.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/project/onboarding/impl/FabricProjectOnboarding.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/project/onboarding/step/OnboardingFormStep.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/switchboard/cache/impl/SqlCacheManager.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/switchboard/cache/impl/JsonCacheManager.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/project/creation/modjson/adapter/MixinListTypeAdapter.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/project/creation/modjson/adapter/PersonListTypeAdapter.java"),
+            sourceRoot
+                .resolve("dev/railroadide/railroad/project/creation/modjson/adapter/EntrypointListTypeAdapter.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/window/AlertBuilder.java"),
+            Path.of(
+                "src/test/java/dev/railroadide/railroad/ide/language/index/ProjectLanguageIndexCoordinatorTest.java")
+                .toAbsolutePath().normalize(),
+            Path.of("src/test/java/dev/railroadide/railroad/ide/sst/impl/java/JavaProjectParityTest.java")
+                .toAbsolutePath().normalize(),
+            Path.of("src/test/java/dev/railroadide/railroad/ide/sst/project/ProjectLanguageIndexServiceTest.java")
+                .toAbsolutePath().normalize(),
+            Path.of(
+                "src/test/resources/dev/railroadide/railroad/ide/sst/impl/java/corpus/valid/07_expressions_all_forms.java")
+                .toAbsolutePath().normalize());
+
+        List<String> incompatible = new ArrayList<>();
+        for (Path sourcePath : sourcePaths) {
+            List<SemanticDiagnostic> diagnostics = runProvider(
+                new CoreAssignmentInspection(), sourcePath, Files.readString(sourcePath), symbolIndex);
+            diagnostics.stream()
+                .filter(diagnostic -> "SEM_INCOMPATIBLE_ASSIGNMENT".equals(diagnostic.code()))
+                .map(diagnostic -> sourceRoot.relativize(sourcePath) + ":"
+                    + diagnostic.startOffset() + " " + diagnostic.message())
+                .forEach(incompatible::add);
+        }
+
+        assertTrue(incompatible.isEmpty(), () -> String.join("\n", incompatible));
+    }
+
+    @Test
+    public void realJavaExecutableNestedEnumInheritanceRemainsResolvable() throws Exception {
+        Path sourcePath = Path.of(
+            "src/main/java/dev/railroadide/railroad/java/cli/impl/JavaExecutableCLIBuilder.java");
+        String source = Files.readString(sourcePath);
+        JavaSymbolIndex symbolIndex = new CompositeJavaSymbolIndex(List.of(
+            new JavaProjectSemanticIndexer().build(
+                Path.of("src/main/java").toAbsolutePath().normalize()),
+            JavaJdkSymbolIndex.fromCurrentRuntime()));
+
+        List<SemanticDiagnostic> diagnostics = runProvider(
+            new CoreCallResolutionInspection(), sourcePath, source, symbolIndex);
+
+        assertFalse(
+            diagnostics.stream().anyMatch(diagnostic -> "Cannot resolve call 'name'".equals(diagnostic.message())),
+            () -> diagnostics.stream()
+                .filter(diagnostic -> "Cannot resolve call 'name'".equals(diagnostic.message()))
+                .map(diagnostic -> diagnostic.startOffset() + " " + diagnostic.message())
+                .collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void realLayoutTreeGenericLombokAccessorsResolve() throws Exception {
+        Path sourceRoot = Path.of("src/main/java").toAbsolutePath().normalize();
+        Path sourcePath = sourceRoot.resolve(
+            "dev/railroadide/railroad/ui/layout/LayoutParser.java");
+        String source = Files.readString(sourcePath);
+        JavaSymbolIndex symbolIndex = new CompositeJavaSymbolIndex(List.of(
+            new JavaProjectSemanticIndexer().build(sourceRoot),
+            JavaJdkSymbolIndex.fromCurrentRuntime()));
+
+        List<SemanticDiagnostic> diagnostics = runProvider(
+            new CoreCallResolutionInspection(), sourcePath, source, symbolIndex);
+
+        assertFalse(diagnostics.stream().anyMatch(diagnostic -> "SEM_UNRESOLVED_CALL".equals(diagnostic.code())
+            && diagnostic.startOffset() < 7_000),
+            () -> diagnostics.stream()
+                .filter(diagnostic -> diagnostic.startOffset() < 7_000)
+                .map(diagnostic -> diagnostic.startOffset() + " " + diagnostic.message())
+                .collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void realJavaLexerInheritedRecordAndComparatorLambdaResolve() throws Exception {
+        Path sourceRoot = Path.of("src/main/java").toAbsolutePath().normalize();
+        Path sourcePath = sourceRoot.resolve(
+            "dev/railroadide/railroad/ide/sst/impl/java/JavaLexer.java");
+        String source = Files.readString(sourcePath);
+        JavaSymbolIndex symbolIndex = new CompositeJavaSymbolIndex(List.of(
+            new JavaProjectSemanticIndexer().build(sourceRoot),
+            JavaJdkSymbolIndex.fromCurrentRuntime()));
+
+        List<SemanticDiagnostic> diagnostics = runProvider(
+            new CoreCallResolutionInspection(), sourcePath, source, symbolIndex);
+
+        assertFalse(diagnostics.stream().anyMatch(diagnostic -> Set.of(
+            "Cannot resolve call 'LexError'",
+            "Cannot resolve call 'getKey'",
+            "Cannot resolve call 'length'").contains(diagnostic.message())),
+            () -> diagnostics.stream()
+                .filter(diagnostic -> Set.of("LexError", "getKey", "length").stream()
+                    .anyMatch(diagnostic.message()::contains))
+                .map(diagnostic -> diagnostic.startOffset() + " " + diagnostic.message())
+                .collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void realJavaInspectionRuleSettingsPaneNestedFieldsResolve() throws Exception {
+        Path sourceRoot = Path.of("src/main/java").toAbsolutePath().normalize();
+        Path sourcePath = sourceRoot.resolve(
+            "dev/railroadide/railroad/ide/diagnostics/ui/JavaInspectionRuleSettingsPane.java");
+        String source = Files.readString(sourcePath);
+        List<Path> runtimeClasspath = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
+            .map(Path::of)
+            .filter(Files::exists)
+            .toList();
+        JavaSymbolIndex symbolIndex = new CompositeJavaSymbolIndex(List.of(
+            new JavaProjectSemanticIndexer().build(sourceRoot),
+            JavaLibrarySymbolIndex.build(runtimeClasspath),
+            JavaJdkSymbolIndex.fromCurrentRuntime()));
+
+        List<SemanticDiagnostic> diagnostics = runProvider(
+            new CoreCallResolutionInspection(), sourcePath, source, symbolIndex);
+
+        Set<String> calls = Set.of("rule", "id", "getValue", "setValue", "values");
+        assertFalse(diagnostics.stream().anyMatch(diagnostic -> calls.stream()
+            .anyMatch(call -> ("Cannot resolve call '" + call + "'").equals(diagnostic.message()))),
+            () -> diagnostics.stream()
+                .filter(diagnostic -> calls.stream()
+                    .anyMatch(call -> ("Cannot resolve call '" + call + "'").equals(diagnostic.message())))
+                .map(diagnostic -> diagnostic.startOffset() + " " + diagnostic.message())
+                .collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void realJavaParserBenchmarkExplicitLambdaParameterResolves() throws Exception {
+        Path sourceRoot = Path.of("src/main/java").toAbsolutePath().normalize();
+        Path sourcePath = sourceRoot.resolve(
+            "dev/railroadide/railroad/ide/sst/impl/java/JavaParserBenchmarkRunner.java");
+        String source = Files.readString(sourcePath);
+        JavaSymbolIndex symbolIndex = new CompositeJavaSymbolIndex(List.of(
+            new JavaProjectSemanticIndexer().build(sourceRoot),
+            JavaJdkSymbolIndex.fromCurrentRuntime()));
+
+        List<SemanticDiagnostic> diagnostics = runProvider(
+            new CoreCallResolutionInspection(), sourcePath, source, symbolIndex);
+
+        Set<String> calls = Set.of("getValue", "averageNanos");
+        assertFalse(diagnostics.stream().anyMatch(diagnostic -> calls.stream()
+            .anyMatch(call -> ("Cannot resolve call '" + call + "'").equals(diagnostic.message()))),
+            () -> diagnostics.stream()
+                .filter(diagnostic -> calls.stream()
+                    .anyMatch(call -> ("Cannot resolve call '" + call + "'").equals(diagnostic.message())))
+                .map(diagnostic -> diagnostic.startOffset() + " " + diagnostic.message())
+                .collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void realLocalizationProjectLoggerFieldResolves() throws Exception {
+        Path sourceRoot = Path.of("src/main/java").toAbsolutePath().normalize();
+        Path sourcePath = sourceRoot.resolve("dev/railroadide/railroad/localization/L18n.java");
+        String source = Files.readString(sourcePath);
+        List<Path> runtimeClasspath = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
+            .map(Path::of)
+            .filter(Files::exists)
+            .toList();
+        JavaSymbolIndex symbolIndex = new CompositeJavaSymbolIndex(List.of(
+            new JavaProjectSemanticIndexer().build(sourceRoot),
+            JavaLibrarySymbolIndex.build(runtimeClasspath),
+            JavaJdkSymbolIndex.fromCurrentRuntime()));
+
+        List<SemanticDiagnostic> diagnostics = runProvider(
+            new CoreCallResolutionInspection(), sourcePath, source, symbolIndex);
+
+        assertFalse(
+            diagnostics.stream().anyMatch(diagnostic -> "Cannot resolve call 'debug'".equals(diagnostic.message())
+                || "Cannot resolve call 'error'".equals(diagnostic.message())),
+            () -> diagnostics.stream()
+                .filter(diagnostic -> diagnostic.message().contains("call 'debug'")
+                    || diagnostic.message().contains("call 'error'"))
+                .map(diagnostic -> diagnostic.startOffset() + " " + diagnostic.message())
+                .collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void realConditionalCommonTypeAndSourceFunctionalTargetResolve() throws Exception {
+        Path sourceRoot = Path.of("src/main/java").toAbsolutePath().normalize();
+        List<Path> runtimeClasspath = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
+            .map(Path::of)
+            .filter(Files::exists)
+            .toList();
+        JavaSymbolIndex symbolIndex = new CompositeJavaSymbolIndex(List.of(
+            new JavaProjectSemanticIndexer().build(sourceRoot),
+            JavaLibrarySymbolIndex.build(runtimeClasspath),
+            JavaJdkSymbolIndex.fromCurrentRuntime()));
+        List<Path> sourcePaths = List.of(
+            sourceRoot.resolve("dev/railroadide/railroad/ide/ui/setup/PaneIconBarFactory.java"),
+            sourceRoot.resolve("dev/railroadide/railroad/ide/ui/codeeditor/CodeEditorPane.java"));
+
+        List<SemanticDiagnostic> diagnostics = new ArrayList<>();
+        for (Path sourcePath : sourcePaths) {
+            diagnostics.addAll(runProvider(
+                new CoreCallResolutionInspection(), sourcePath, Files.readString(sourcePath), symbolIndex));
+        }
+
+        Set<String> calls = Set.of(
+            "getStyleClass", "getChildren", "add", "remove", "namedThreadFactory", "length");
+        assertFalse(diagnostics.stream().anyMatch(diagnostic -> calls.stream()
+            .anyMatch(call -> ("Cannot resolve call '" + call + "'").equals(diagnostic.message()))),
+            () -> diagnostics.stream()
+                .filter(diagnostic -> calls.stream()
+                    .anyMatch(call -> ("Cannot resolve call '" + call + "'").equals(diagnostic.message())))
+                .map(diagnostic -> diagnostic.startOffset() + " " + diagnostic.message())
+                .collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    public void duplicateDeclarationRuleAllowsCallableOverloads() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreDuplicateDeclarationInspection(), """
+            class Overloads {
+                Overloads() {
+                }
+
+                Overloads(String value) {
+                }
+
+                void run() {
+                }
+
+                void run(int value) {
+                }
+
+                void check(String value) {
+                }
+
+                void check(String... values) {
+                }
+            }
+            """);
+
+        assertFalse(diagnostics.stream().anyMatch(diagnostic -> "SEM_DUPLICATE_DECLARATION".equals(diagnostic.code())));
+    }
+
+    @Test
+    public void duplicateDeclarationRuleAllowsSameCatchParameterNameInSiblingCatches() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreDuplicateDeclarationInspection(), """
+            class Example {
+                void run() {
+                    try {
+                        work();
+                    } catch (java.io.IOException exception) {
+                        handle(exception);
+                    } catch (RuntimeException exception) {
+                        handle(exception);
+                    }
+                }
+
+                void work() throws java.io.IOException {}
+                void handle(Exception exception) {}
+            }
+            """);
+
+        assertFalse(diagnostics.stream().anyMatch(diagnostic -> "SEM_DUPLICATE_DECLARATION".equals(diagnostic.code())));
+    }
+
+    @Test
+    public void duplicateDeclarationRuleAllowsSameLoopVariableNameInSiblingLoops() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreDuplicateDeclarationInspection(), """
+            class Example {
+                void run() {
+                    for (int index = 0; index < 1; index++) {}
+                    for (int index = 0; index < 1; index++) {}
+                }
+            }
+            """);
+
+        assertFalse(diagnostics.stream().anyMatch(diagnostic -> "SEM_DUPLICATE_DECLARATION".equals(diagnostic.code())));
+    }
+
+    @Test
+    public void duplicateDeclarationRuleAllowsUnnamedVariables() {
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreDuplicateDeclarationInspection(), """
+            class Example {
+                void run() {
+                    try {
+                        work();
+                    } catch (Exception _) {
+                    }
+                    try {
+                        work();
+                    } catch (Exception _) {
+                    }
+                }
+
+                void work() {}
+            }
+            """);
+
+        assertFalse(diagnostics.stream().anyMatch(diagnostic -> "SEM_DUPLICATE_DECLARATION".equals(diagnostic.code())));
+    }
+
+    @Test
+    public void typeResolutionHandlesAnnotatedTypesAndMultiCatchAlternativesIndividually() {
+        String source = """
+            import java.io.IOException;
+            import java.net.URISyntaxException;
+
+            @interface Mark {}
+
+            class Example<T> {
+                @Mark T value;
+
+                void run() {
+                    try {
+                        throw new IOException();
+                    } catch (IOException | URISyntaxException exception) {
+                        System.out.println(exception);
+                    }
+                }
+
+                int classify(int value) {
+                    return switch (value) {
+                        case java.awt.color.ColorSpace.TYPE_RGB -> 1;
+                        default -> 0;
+                    };
+                }
+            }
+            """;
+
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreTypeResolutionInspection(), source);
+        List<String> unresolvedTypes = diagnostics.stream()
+            .filter(diagnostic -> "SEM_UNRESOLVED_TYPE".equals(diagnostic.code()))
+            .map(SemanticDiagnostic::message)
+            .toList();
+
+        assertTrue(unresolvedTypes.isEmpty(), () -> String.join("\n", unresolvedTypes));
+    }
+
+    @Test
+    public void realConfigHandlerYieldStatementsRemainInsideSwitchExpressions() throws Exception {
+        Path sourceFile = Path.of(
+            "src/main/java/dev/railroadide/railroad/config/ConfigHandler.java").toAbsolutePath().normalize();
+        String source = Files.readString(sourceFile);
+        List<SemanticDiagnostic> diagnostics = runProvider(new CoreControlFlowInspection(), sourceFile, source);
+        var context = new JavaRuleContext(sourceFile, source, JavaSemanticAnalyzer.analyzeFacts(source));
+        List<String> yieldAncestors = new ArrayList<>();
+        context.traverse(node -> {
+            if (!"JAVA_YIELD_STATEMENT".equals(node.kind().id()))
+                return;
+
+            List<String> kinds = new ArrayList<>();
+            SyntaxNode current = node;
+            while (current != null) {
+                kinds.add(current.kind().id());
+                current = current.parent().orElse(null);
+            }
+
+            yieldAncestors.add(String.join(" -> ", kinds));
+        });
+
+        List<String> invalidYields = diagnostics.stream()
+            .filter(diagnostic -> diagnostic.message().contains("'yield' is only allowed inside switch expressions"))
+            .map(SemanticDiagnostic::message)
+            .toList();
+        assertTrue(invalidYields.isEmpty(), () -> String.join("\n", invalidYields)
+            + "\n" + String.join("\n", yieldAncestors));
+    }
+
+    @Test
+    public void coreInheritanceRuleDoesNotEmitDiagnosticForIndependentInterfaces() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreRedundantInterfaceDeclarationInspection(), """
             interface Left {}
             interface Right {}
@@ -3864,7 +3280,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreDoubleNegationDoesEmitDiagnosticWhenDoubleNegative() {
+    public void coreDoubleNegationDoesEmitDiagnosticWhenDoubleNegative() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreDoubleNegationInspection(), """
             class Example {
                 boolean run() {
@@ -3877,7 +3293,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreDoubleNegationDoesEmitDiagnosticWhenDoubleNegativeWithParenthesis() {
+    public void coreDoubleNegationDoesEmitDiagnosticWhenDoubleNegativeWithParenthesis() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreDoubleNegationInspection(), """
             class Example {
                 boolean run() {
@@ -3890,7 +3306,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreDoubleNegationDoesNotEmitDiagnosticWhenSingleNegative() {
+    public void coreDoubleNegationDoesNotEmitDiagnosticWhenSingleNegative() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreDoubleNegationInspection(), """
             class Example {
                 boolean run() {
@@ -3903,7 +3319,7 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreDoubleNegationDoesNotEmitDiagnosticWhenSingleNegativeWithParenthesis() {
+    public void coreDoubleNegationDoesNotEmitDiagnosticWhenSingleNegativeWithParenthesis() {
         List<SemanticDiagnostic> diagnostics = runProvider(new CoreDoubleNegationInspection(), """
             class Example {
                 boolean run() {
@@ -3916,46 +3332,47 @@ class CoreInspectionRulesTest {
     }
 
     @Test
-    void coreConditionalExpressionWithIdenticalBranchesEmitsDiagnosticWhenTernaryHasSameBranch() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConditionalExpressionWithIdenticalBranchesInspection(), """
-            class Example {
-                int run(boolean flag, int value) {
-                    return flag ? value : value;
+    public void coreConditionalExpressionWithIdenticalBranchesEmitsDiagnosticWhenTernaryHasSameBranch() {
+        List<SemanticDiagnostic> diagnostics = runProvider(
+            new CoreConditionalExpressionWithIdenticalBranchesInspection(), """
+                class Example {
+                    int run(boolean flag, int value) {
+                        return flag ? value : value;
+                    }
                 }
-            }
-            """);
+                """);
 
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_CONDITIONAL_EXPRESSION_WITH_IDENTICAL_BRANCHES".equals(d.code())));
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> "SEM_CONDITIONAL_EXPRESSION_WITH_IDENTICAL_BRANCHES".equals(d.code())));
     }
 
     @Test
-    void coreConditionalExpressionWithIdenticalBranchesDoesNotEmitDiagnosticWhenTernaryHasDifferentBranch() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreConditionalExpressionWithIdenticalBranchesInspection(), """
-            class Example {
-                int run(boolean flag, int valueA, int valueB) {
-                    return flag ? valueA : valueB;
+    public void coreConditionalExpressionWithIdenticalBranchesDoesNotEmitDiagnosticWhenTernaryHasDifferentBranch() {
+        List<SemanticDiagnostic> diagnostics = runProvider(
+            new CoreConditionalExpressionWithIdenticalBranchesInspection(), """
+                class Example {
+                    int run(boolean flag, int valueA, int valueB) {
+                        return flag ? valueA : valueB;
+                    }
                 }
-            }
-            """);
+                """);
 
-        assertFalse(diagnostics.stream().anyMatch(d -> "SEM_CONDITIONAL_EXPRESSION_WITH_IDENTICAL_BRANCHES".equals(d.code())));
-    }
-    private static List<SemanticDiagnostic> runProvider(JavaInspectionRuleProvider provider, String document) {
-        return runProvider(provider, Path.of("Example.java"), document);
+        assertFalse(
+            diagnostics.stream().anyMatch(d -> "SEM_CONDITIONAL_EXPRESSION_WITH_IDENTICAL_BRANCHES".equals(d.code())));
     }
 
-    private static List<SemanticDiagnostic> runProvider(JavaInspectionRuleProvider provider, Path filePath, String document) {
-        JavaInspectionRuleSettings.resetAll();
-        var model = JavaSemanticAnalyzer.analyzeFacts(document);
-        JavaRuleContext context = new JavaRuleContext(filePath, document, model);
-        List<SemanticDiagnostic> diagnostics = new ArrayList<>();
-        JavaInspectionReporter reporter = diagnostics::add;
-        JavaInspectionRuleEngine.runRules(provider, context, reporter);
-        return List.copyOf(diagnostics);
-    }
+    @Test
+    public void coreConditionalExpressionWithIdenticalBranchesComparesNamesAfterTranslatingUnicodeEscapes() {
+        List<SemanticDiagnostic> diagnostics = runProvider(
+            new CoreConditionalExpressionWithIdenticalBranchesInspection(), """
+                class Example {
+                    int run(boolean flag, int value) {
+                        return flag ? value : v\\u0061lue;
+                    }
+                }
+                """);
 
-    private static void assertRuleIds(JavaInspectionRuleProvider provider, Set<String> expectedIds) {
-        Set<String> actual = provider.rules().stream().map(JavaInspectionRule::id).collect(Collectors.toSet());
-        assertEquals(expectedIds, actual);
+        assertTrue(
+            diagnostics.stream().anyMatch(d -> "SEM_CONDITIONAL_EXPRESSION_WITH_IDENTICAL_BRANCHES".equals(d.code())));
     }
 }

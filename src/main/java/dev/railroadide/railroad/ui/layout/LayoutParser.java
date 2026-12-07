@@ -17,7 +17,23 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Stack;
 
+/**
+ * Parses Railroad layout files into a tree of named items and their properties.
+ */
 public class LayoutParser {
+    /**
+     * Creates a stateless parser; layout parsing operations are exposed as static methods.
+     */
+    public LayoutParser() {
+    }
+
+    /**
+     * Reads a UTF-8 layout file and parses its contents.
+     *
+     * @param file path to the layout file
+     * @return the parsed layout
+     * @throws LayoutParseException if the file cannot be read or the layout cannot be parsed
+     */
     public static Layout parse(Path file) throws LayoutParseException {
         try {
             return parse(Files.readString(file));
@@ -26,10 +42,24 @@ public class LayoutParser {
         }
     }
 
+    /**
+     * Parses layout contents encoded as UTF-8.
+     *
+     * @param content encoded layout text
+     * @return the parsed layout
+     * @throws LayoutParseException if the layout cannot be parsed
+     */
     public static Layout parse(byte[] content) throws LayoutParseException {
         return parse(new String(content, StandardCharsets.UTF_8));
     }
 
+    /**
+     * Reads the remaining bytes of a stream as a UTF-8 layout. The caller retains responsibility for closing it.
+     *
+     * @param input stream positioned at the layout contents
+     * @return the parsed layout
+     * @throws LayoutParseException if the stream cannot be read or the layout cannot be parsed
+     */
     public static Layout parse(InputStream input) throws LayoutParseException {
         try {
             return parse(input.readAllBytes());
@@ -38,6 +68,13 @@ public class LayoutParser {
         }
     }
 
+    /**
+     * Reads a UTF-8 layout file and parses its contents.
+     *
+     * @param file layout file to read
+     * @return the parsed layout
+     * @throws LayoutParseException if the file cannot be read or the layout cannot be parsed
+     */
     public static Layout parse(File file) throws LayoutParseException {
         try {
             return parse(Files.readString(file.toPath()));
@@ -52,13 +89,22 @@ public class LayoutParser {
         return new Layout(tree);
     }
 
+    /**
+     * Builds an item hierarchy by consuming tokens from the front of a mutable list.
+     * Parsing stops when the root closes or the list is exhausted; any trailing tokens after the root remain.
+     *
+     * @param tokens mutable token sequence beginning with the root identifier
+     * @return the constructed item tree
+     * @throws LayoutParseException if the sequence is empty or contains an invalid token or property
+     */
     public static Tree<LayoutItem> constructTree(List<Token> tokens) throws LayoutParseException {
         if (tokens.isEmpty())
             throw new LayoutParseException("The layout is empty");
 
         Token token = tokens.removeFirst();
         if (token.type() != Token.Type.IDENTIFIER)
-            throw new LayoutParseException("Expected identifier, but got: '" + token.value() + "' at line " + token.startLine() + " column " + token.startColumn());
+            throw new LayoutParseException("Expected identifier, but got: '" + token.value() + "' at line "
+                + token.startLine() + " column " + token.startColumn());
 
         var item = new LayoutItem(token.value());
         var tree = new Tree<>(new Node<>(item));
@@ -76,65 +122,80 @@ public class LayoutParser {
                     if (stack.isEmpty())
                         return tree;
                 }
+
                 case COMMA -> {
                     if (parent.getChildren().isEmpty() && parent.getValue().getProperties().isEmpty()) {
                         tree.print();
-                        throw new LayoutParseException("Unexpected comma at line " + token.startLine() + " column " + token.startColumn());
+                        throw new LayoutParseException(
+                            "Unexpected comma at line " + token.startLine() + " column " + token.startColumn());
                     }
 
                     parent = stack.peek();
                 }
+
                 case PROPERTY_OBJECT -> { // TODO: Handle non-layout objects
                     String[] parts = token.value().split(":");
                     if (parts.length != 2) {
                         tree.print();
-                        throw new LayoutParseException("Invalid property object: '" + token.value() + "' at line " + token.startLine() + " column " + token.startColumn());
+                        throw new LayoutParseException("Invalid property object: '" + token.value() + "' at line "
+                            + token.startLine() + " column " + token.startColumn());
                     }
 
                     Tree<LayoutItem> subTree = constructTree(tokenize(parts[1]));
                     parent.getValue().setProperty(parts[0], subTree.getRoot().getValue());
                 }
+
                 case PROPERTY_ARRAY -> { // TODO: Handle nested arrays or objects and convert types
                     String[] parts = token.value().split(":");
                     if (parts.length != 2) {
                         tree.print();
-                        throw new LayoutParseException("Invalid property array: '" + token.value() + "' at line " + token.startLine() + " column " + token.startColumn());
+                        throw new LayoutParseException("Invalid property array: '" + token.value() + "' at line "
+                            + token.startLine() + " column " + token.startColumn());
                     }
 
                     parent.getValue().setProperty(parts[0], parts[1]);
                 }
+
                 case PROPERTY_STRING -> {
                     String[] parts = token.value().split(":");
                     if (parts.length != 2) {
                         tree.print();
-                        throw new LayoutParseException("Invalid property string: '" + token.value() + "' at line " + token.startLine() + " column " + token.startColumn());
+                        throw new LayoutParseException("Invalid property string: '" + token.value() + "' at line "
+                            + token.startLine() + " column " + token.startColumn());
                     }
 
-                    parent.getValue().setProperty(parts[0], parts[1].substring(1, parts[1].length() - 1).replace("\\\\", "\\"));
+                    parent.getValue().setProperty(parts[0],
+                        parts[1].substring(1, parts[1].length() - 1).replace("\\\\", "\\"));
                 }
+
                 case PROPERTY_NUMBER -> {
                     String[] parts = token.value().split(":");
                     if (parts.length != 2) {
                         tree.print();
-                        throw new LayoutParseException("Invalid property number: '" + token.value() + "' at line " + token.startLine() + " column " + token.startColumn());
+                        throw new LayoutParseException("Invalid property number: '" + token.value() + "' at line "
+                            + token.startLine() + " column " + token.startColumn());
                     }
 
                     try {
                         parent.getValue().setProperty(parts[0], Double.parseDouble(parts[1]));
                     } catch (NumberFormatException exception) {
                         tree.print();
-                        throw new LayoutParseException("Invalid number: '" + parts[1] + "' at line " + token.startLine() + " column " + token.startColumn(), exception);
+                        throw new LayoutParseException("Invalid number: '" + parts[1] + "' at line " + token.startLine()
+                            + " column " + token.startColumn(), exception);
                     }
                 }
+
                 case PROPERTY_BOOLEAN -> {
                     String[] parts = token.value().split(":");
                     if (parts.length != 2) {
                         tree.print();
-                        throw new LayoutParseException("Invalid property boolean: '" + token.value() + "' at line " + token.startLine() + " column " + token.startColumn());
+                        throw new LayoutParseException("Invalid property boolean: '" + token.value() + "' at line "
+                            + token.startLine() + " column " + token.startColumn());
                     }
 
                     parent.getValue().setProperty(parts[0], Boolean.parseBoolean(parts[1]));
                 }
+
                 case PERCENT -> parent.getValue().setProperty("size", token.value());
                 case IDENTIFIER -> {
                     var child = new Node<>(new LayoutItem(token.value()));
@@ -142,15 +203,19 @@ public class LayoutParser {
                     parent = child;
                     stack.push(parent);
                 }
+
                 case EOF -> {
                     if (stack.size() != 1) {
                         tree.print();
-                        throw new LayoutParseException("Unmatched opening brace '{' at line " + token.startLine() + " column " + token.startColumn());
+                        throw new LayoutParseException("Unmatched opening brace '{' at line " + token.startLine()
+                            + " column " + token.startColumn());
                     }
                 }
+
                 default -> {
                     tree.print();
-                    throw new LayoutParseException("Unexpected token: (" + token.type() + ", " + token.value() + ") at line " + token.startLine() + " column " + token.startColumn());
+                    throw new LayoutParseException("Unexpected token: (" + token.type() + ", " + token.value()
+                        + ") at line " + token.startLine() + " column " + token.startColumn());
                 }
             }
         }
@@ -164,7 +229,8 @@ public class LayoutParser {
         int column = 1;
 
         while (!content.isEmpty()) {
-            if (content.startsWith(" ") || content.startsWith("\n") || content.startsWith("\r") || content.startsWith("\t")) {
+            if (content.startsWith(" ") || content.startsWith("\n") || content.startsWith("\r")
+                || content.startsWith("\t")) {
                 if (content.startsWith("\n")) {
                     line++;
                     column = 1;
@@ -212,9 +278,11 @@ public class LayoutParser {
                     column = newColumn;
                 } else {
                     if (definitiveEnd == -1)
-                        throw new LayoutParseException("Invalid identifier: '" + content + "' at line " + line + " column " + column);
+                        throw new LayoutParseException(
+                            "Invalid identifier: '" + content + "' at line " + line + " column " + column);
 
-                    tokens.add(new Token(Token.Type.IDENTIFIER, content.substring(0, definitiveEnd).trim(), line, column, line, column + definitiveEnd));
+                    tokens.add(new Token(Token.Type.IDENTIFIER, content.substring(0, definitiveEnd).trim(), line,
+                        column, line, column + definitiveEnd));
                     column += definitiveEnd;
                     content = content.substring(definitiveEnd).trim();
                 }
@@ -222,9 +290,11 @@ public class LayoutParser {
                 // look for the end of the number by finding a %
                 int end = content.indexOf("%");
                 if (end == -1)
-                    throw new LayoutParseException("Invalid number: '" + content + "' at line " + line + " column " + column);
+                    throw new LayoutParseException(
+                        "Invalid number: '" + content + "' at line " + line + " column " + column);
 
-                tokens.add(new Token(Token.Type.PERCENT, content.substring(0, end + 1).trim(), line, column, line, column + end));
+                tokens.add(new Token(Token.Type.PERCENT, content.substring(0, end + 1).trim(), line, column, line,
+                    column + end));
                 column += end + 1;
                 content = content.substring(end + 1).trim();
             } else if (content.contains(":")) {
@@ -256,7 +326,8 @@ public class LayoutParser {
         return tokens;
     }
 
-    private static Pair<Token, String> extractProperty(String content, int line, int column) throws LayoutParseException {
+    private static Pair<Token, String> extractProperty(String content, int line, int column)
+        throws LayoutParseException {
         int colonIndex = content.indexOf(":");
         String property = content.substring(0, colonIndex).trim();
         String value = content.substring(colonIndex + 1).trim();
@@ -265,41 +336,53 @@ public class LayoutParser {
             if (endIndex != -1) {
                 String subContent = value.substring(0, endIndex + 1).trim();
                 return new Pair<>(
-                    new Token(Token.Type.PROPERTY_OBJECT, property + ":" + subContent, line, column, line, column + colonIndex + endIndex),
+                    new Token(Token.Type.PROPERTY_OBJECT, property + ":" + subContent, line, column, line,
+                        column + colonIndex + endIndex),
                     value.substring(endIndex + 1).trim());
             } else
-                throw new LayoutParseException("Invalid property value: '" + value + "' at line " + line + " column " + column);
+                throw new LayoutParseException(
+                    "Invalid property value: '" + value + "' at line " + line + " column " + column);
+
         } else if (value.startsWith("[")) {
             int endIndex = findClosingBracketIndex(value);
             if (endIndex != -1) {
                 String subContent = value.substring(0, endIndex + 1).trim();
                 return new Pair<>(
-                    new Token(Token.Type.PROPERTY_ARRAY, property + ":" + subContent, line, column, line, column + colonIndex + endIndex),
+                    new Token(Token.Type.PROPERTY_ARRAY, property + ":" + subContent, line, column, line,
+                        column + colonIndex + endIndex),
                     value.substring(endIndex + 1).trim());
             } else
-                throw new LayoutParseException("Invalid property value: '" + value + "' at line " + line + " column " + column);
+                throw new LayoutParseException(
+                    "Invalid property value: '" + value + "' at line " + line + " column " + column);
+
         } else if (Character.isDigit(value.charAt(0))) {
             String number = extractNumber(value);
             return new Pair<>(
-                new Token(Token.Type.PROPERTY_NUMBER, property + ":" + number, line, column, line, column + colonIndex + number.length()),
+                new Token(Token.Type.PROPERTY_NUMBER, property + ":" + number, line, column, line,
+                    column + colonIndex + number.length()),
                 value.substring(value.indexOf(number) + number.length()).trim());
         } else if (value.startsWith("\"")) {
             int endIndex = value.indexOf("\"", 1);
             if (endIndex != -1) {
                 String subContent = value.substring(0, endIndex + 1).replace("\\", "\\\\").trim();
                 return new Pair<>(
-                    new Token(Token.Type.PROPERTY_STRING, property + ":" + subContent, line, column, line, column + colonIndex + endIndex),
+                    new Token(Token.Type.PROPERTY_STRING, property + ":" + subContent, line, column, line,
+                        column + colonIndex + endIndex),
                     value.substring(endIndex + 1).trim());
             } else
-                throw new LayoutParseException("Invalid property value: '" + value + "' at line " + line + " column " + column);
+                throw new LayoutParseException(
+                    "Invalid property value: '" + value + "' at line " + line + " column " + column);
+
         } else if (value.startsWith("true") || value.startsWith("false")) {
             int beginIndex = value.contains(" ") ? value.indexOf(" ") : value.length();
             return new Pair<>(
-                new Token(Token.Type.PROPERTY_BOOLEAN, property + ":" + value.substring(0, beginIndex), line, column, line, column + colonIndex + beginIndex),
+                new Token(Token.Type.PROPERTY_BOOLEAN, property + ":" + value.substring(0, beginIndex), line, column,
+                    line, column + colonIndex + beginIndex),
                 value.substring(beginIndex).trim());
-        } else {
-            throw new LayoutParseException("Invalid property value: '" + value + "' at line " + line + " column " + column);
-        }
+        } else
+            throw new LayoutParseException(
+                "Invalid property value: '" + value + "' at line " + line + " column " + column);
+
     }
 
     private static int findClosingBraceIndex(String content) {
@@ -341,6 +424,7 @@ public class LayoutParser {
                 sb.append(c);
             } else
                 break;
+
         }
 
         return sb.toString();
@@ -355,6 +439,13 @@ public class LayoutParser {
         return -1;
     }
 
+    /**
+     * Loads {@code .railroad/.railayout} beneath the project directory.
+     * Read or parse failures are logged and represented by a layout with a single item named {@code error}.
+     *
+     * @param project project whose layout should be loaded
+     * @return the parsed layout, or the error layout if loading fails
+     */
     public static Layout loadLayout(Project project) {
         Path projectPath = project.getPath();
         Path layoutPath = projectPath.resolve(".railroad").resolve(".railayout");
@@ -367,21 +458,73 @@ public class LayoutParser {
         }
     }
 
+    /**
+     * A lexical token with source coordinates used in parse diagnostics.
+     *
+     * @param type token category
+     * @param value token text or normalized property text
+     * @param startLine one-based starting line
+     * @param startColumn one-based starting column
+     * @param endLine ending line recorded by the tokenizer
+     * @param endColumn ending column recorded by the tokenizer
+     */
     public record Token(Type type, String value, int startLine, int startColumn, int endLine, int endColumn) {
+        /**
+         * Token categories recognized by the layout parser.
+         */
         @Getter
         public enum Type {
+            /**
+             * Opens a group of child items or properties.
+             */
             OPEN_BRACE("{"),
+            /**
+             * Closes the current group.
+             */
             CLOSE_BRACE("}"),
+            /**
+             * Separates sibling items.
+             */
             COMMA(","),
+            /**
+             * Percentage assigned to an item's size property.
+             */
             PERCENT("%"),
+            /**
+             * Name identifying a layout element.
+             */
             IDENTIFIER(""),
-            PROPERTY_OBJECT(":"),
+            /**
+             * Property containing a nested object.
+             */
+            PROPERTY_OBJECT(
+                ":"),
+            /**
+             * Property containing an array, currently retained as text.
+             */
             PROPERTY_ARRAY(":"),
+            /**
+             * Property containing a quoted string.
+             */
             PROPERTY_STRING(":"),
+            /**
+             * Property parsed as a double-precision number.
+             */
             PROPERTY_NUMBER(":"),
+            /**
+             * Property parsed as a boolean.
+             */
             PROPERTY_BOOLEAN(":"),
+            /**
+             * Marks the end of the source text.
+             */
             EOF("");
 
+            /**
+             * Representative punctuation for this category, or an empty string for variable text and EOF.
+             *
+             * @return the category's representative punctuation
+             */
             private final String value;
 
             Type(String value) {

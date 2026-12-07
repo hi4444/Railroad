@@ -4,12 +4,16 @@ import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
 import javafx.concurrent.Task;
 import lombok.Getter;
+import org.jspecify.annotations.NonNull;
 
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * Searches files recursively using a filename glob prefix and publishes each matching path.
+ */
 public class SearchTask extends Task<Void> {
     private final Path path;
     private final String searchQuery;
@@ -17,6 +21,12 @@ public class SearchTask extends Task<Void> {
     @Getter
     private final List<Path> matchedPaths = new ArrayList<>();
 
+    /**
+     * Creates a recursive filename search task.
+     *
+     * @param path filesystem path to operate on
+     * @param searchQuery filename glob prefix; a trailing wildcard is appended
+     */
     public SearchTask(Path path, String searchQuery) {
         this.path = path;
         this.searchQuery = searchQuery;
@@ -32,7 +42,7 @@ public class SearchTask extends Task<Void> {
             private int count = 0;
 
             @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+            public @NonNull FileVisitResult visitFile(@NonNull Path file, @NonNull BasicFileAttributes attrs) {
                 if (matcher.matches(file.getFileName())) {
                     this.count++;
                     matchedPaths.add(file);
@@ -47,6 +57,11 @@ public class SearchTask extends Task<Void> {
         return null;
     }
 
+    /**
+     * Exposes the most recently matched absolute path.
+     *
+     * @return property updated as matching files are found
+     */
     public StringProperty resultProperty() {
         return resultProperty;
     }

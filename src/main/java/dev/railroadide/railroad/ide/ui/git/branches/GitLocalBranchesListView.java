@@ -4,7 +4,7 @@ import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.ui.RRHBox;
 import dev.railroadide.railroad.ui.RRVBox;
 import dev.railroadide.railroad.ui.localized.LocalizedLabel;
-import dev.railroadide.railroad.utility.TimeFormatter;
+import dev.railroadide.railroad.utility.TimeFormatingUtils;
 import dev.railroadide.railroad.vcs.git.branch.GitBranch;
 import dev.railroadide.railroad.vcs.git.branch.GitBranchLastCommit;
 import dev.railroadide.railroad.vcs.git.branch.GitBranchStatus;
@@ -23,20 +23,28 @@ import javafx.util.Duration;
 
 import java.util.ArrayList;
 import java.util.Locale;
+import java.util.List;
 
+/**
+ * Displays local Git branches and their branch-specific details and actions.
+ */
 public class GitLocalBranchesListView extends AbstractGitBranchesListView<GitBranch.LocalGitBranch> {
-    private final Timeline elapsedRefreshTimeline = new Timeline(new KeyFrame(Duration.seconds(1), $ -> refresh()));
+    private final Timeline elapsedRefreshTimeline = new Timeline(new KeyFrame(Duration.seconds(1), _ -> refresh()));
 
+    /**
+     * Creates the local branch list and configures elapsed-time refreshes.
+     *
+     * @param project project whose files and workspace are being displayed
+     */
     public GitLocalBranchesListView(Project project) {
         super(
             project,
             "git-local-branches-list-view",
             value -> value.getGitManager().getAllLocalBranches(),
-            listView -> new GitLocalBranchCell()
-        );
+            _ -> new GitLocalBranchCell());
 
         elapsedRefreshTimeline.setCycleCount(Timeline.INDEFINITE);
-        sceneProperty().addListener((obs, oldScene, newScene) -> {
+        sceneProperty().addListener((_, _, newScene) -> {
             if (newScene == null) {
                 elapsedRefreshTimeline.stop();
             } else {
@@ -47,20 +55,25 @@ public class GitLocalBranchesListView extends AbstractGitBranchesListView<GitBra
     }
 
     @Override
-    Node createDetailsNode(GitBranch.LocalGitBranch branch) {
-        var rows = new ArrayList<Node>();
+    protected Node createDetailsNode(GitBranch.LocalGitBranch branch) {
+        List<Node> rows = new ArrayList<Node>();
         String upstream = branch.remoteName();
         if (upstream == null || upstream.isBlank()) {
-            rows.add(createLocalizedDetailsRow("railroad.git.branches.details.upstream", "railroad.git.branches.no_upstream"));
+            rows.add(createLocalizedDetailsRow("railroad.git.branches.details.upstream",
+                "railroad.git.branches.no_upstream"));
         } else {
             rows.add(createTextDetailsRow("railroad.git.branches.details.upstream", upstream));
         }
+
         rows.add(createLocalizedDetailsRow(
             "railroad.git.branches.details.current",
-            branch.isCurrent() ? "railroad.git.branches.details.current.yes" : "railroad.git.branches.details.current.no"
-        ));
-        rows.add(createLocalizedDetailsRow("railroad.git.branches.details.ahead", "railroad.git.branches.local.ahead", branch.aheadCount()));
-        rows.add(createLocalizedDetailsRow("railroad.git.branches.details.behind", "railroad.git.branches.local.behind", branch.behindCount()));
+            branch.isCurrent()
+                ? "railroad.git.branches.details.current.yes"
+                : "railroad.git.branches.details.current.no"));
+        rows.add(createLocalizedDetailsRow("railroad.git.branches.details.ahead", "railroad.git.branches.local.ahead",
+            branch.aheadCount()));
+        rows.add(createLocalizedDetailsRow("railroad.git.branches.details.behind", "railroad.git.branches.local.behind",
+            branch.behindCount()));
         return createCommonDetailsNode(branch, rows);
     }
 
@@ -160,7 +173,7 @@ public class GitLocalBranchesListView extends AbstractGitBranchesListView<GitBra
                 if (timestampSeconds == null) {
                     lastSummaryLabel.setKey("railroad.git.branches.local.last_summary_never", shortHash);
                 } else {
-                    String lastCommitAge = TimeFormatter.formatElapsed(timestampSeconds * 1000L);
+                    String lastCommitAge = TimeFormatingUtils.formatElapsed(timestampSeconds * 1000L);
                     lastSummaryLabel.setKey("railroad.git.branches.local.last_summary", shortHash, lastCommitAge);
                 }
             } else {
@@ -170,7 +183,7 @@ public class GitLocalBranchesListView extends AbstractGitBranchesListView<GitBra
             if (fullHash != null && !fullHash.isBlank()) {
                 String tooltipText = timestampSeconds == null
                     ? fullHash
-                    : fullHash + "\n" + TimeFormatter.formatDateTime(timestampSeconds * 1000L);
+                    : fullHash + "\n" + TimeFormatingUtils.formatDateTime(timestampSeconds * 1000L);
                 lastSummaryLabel.setTooltip(new Tooltip(tooltipText));
             } else {
                 lastSummaryLabel.setTooltip(null);
@@ -213,7 +226,8 @@ public class GitLocalBranchesListView extends AbstractGitBranchesListView<GitBra
         private static void updateCountChip(LocalizedLabel label, Circle dot, String key, int count) {
             label.setKey(key, count);
             dot.getStyleClass().removeAll("git-local-branch-chip-dot-zero", "git-local-branch-chip-dot-nonzero");
-            dot.getStyleClass().add(count == 0 ? "git-local-branch-chip-dot-zero" : "git-local-branch-chip-dot-nonzero");
+            dot.getStyleClass()
+                .add(count == 0 ? "git-local-branch-chip-dot-zero" : "git-local-branch-chip-dot-nonzero");
         }
     }
 }

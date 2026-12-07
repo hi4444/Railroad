@@ -8,6 +8,9 @@ import org.objectweb.asm.signature.SignatureVisitor;
 import java.util.*;
 import java.util.function.Consumer;
 
+/**
+ * Collects class, member, annotation, and generic signature metadata through ASM visits.
+ */
 public class ClassStubVisitor extends ClassVisitor {
     private final List<FieldStub> fields = new ArrayList<>();
     private final List<MethodStub> methods = new ArrayList<>();
@@ -15,17 +18,24 @@ public class ClassStubVisitor extends ClassVisitor {
     private final List<AnnotationStub> annotations = new ArrayList<>();
     private String className;
     private String packageName;
+    private String internalClassName;
+    private String enclosingClassName;
+    private boolean innerInstance;
     private int modifiers;
     private List<TypeParameter> typeParameters = new ArrayList<>();
     private Type superClass;
     private List<Type> interfaces;
 
+    /**
+     * Creates a visitor using the supported ASM API version.
+     */
     public ClassStubVisitor() {
         super(Opcodes.ASM9);
     }
 
     @Override
     public void visit(int version, int access, String name, String signature, String superName, String[] interfaces) {
+        internalClassName = name;
         int lastSlashIndex = name.lastIndexOf('/');
         this.className = (lastSlashIndex == -1) ? name : name.substring(lastSlashIndex + 1);
         this.packageName = (lastSlashIndex == -1) ? "" : name.substring(0, lastSlashIndex).replace('/', '.');
@@ -38,7 +48,9 @@ public class ClassStubVisitor extends ClassVisitor {
             this.superClass = signatureVisitor.superClass;
             this.interfaces = signatureVisitor.interfaces;
         } else {
-            this.superClass = (superName == null) ? null : Type.fromAsmType(org.objectweb.asm.Type.getObjectType(superName));
+            this.superClass = (superName == null)
+                ? null
+                : Type.fromAsmType(org.objectweb.asm.Type.getObjectType(superName));
             this.interfaces = Arrays.stream(interfaces)
                 .map(org.objectweb.asm.Type::getObjectType)
                 .map(Type::fromAsmType)
@@ -53,8 +65,30 @@ public class ClassStubVisitor extends ClassVisitor {
     }
 
     @Override
+    public void visitInnerClass(String name, String outerName, String innerName, int access) {
+        if (name.equals(internalClassName) && outerName != null) {
+            enclosingClassName = outerName.replace('/', '.');
+            innerInstance = (access & Opcodes.ACC_STATIC) == 0;
+        }
+    }
+
+    @Override
+    public void visitOuterClass(String owner, String name, String descriptor) {
+        enclosingClassName = owner.replace('/', '.');
+    }
+
+    @Override
     public FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
         Type fieldType = Type.fromAsmType(org.objectweb.asm.Type.getType(descriptor));
+        if (signature != null) {
+            Type[] genericFieldType = new Type[1];
+            new SignatureReader(signature).acceptType(new TypeSignatureVisitor(type -> genericFieldType[0] = type));
+            if (genericFieldType[0] != null) {
+                fieldType = genericFieldType[0];
+            }
+        }
+
+        Type resolvedFieldType = fieldType;
         List<AnnotationStub> fieldAnnotations = new ArrayList<>();
         return new FieldVisitor(Opcodes.ASM9) {
             @Override
@@ -65,20 +99,26 @@ public class ClassStubVisitor extends ClassVisitor {
 
             @Override
             public void visitEnd() {
-                var fieldStub = new FieldStub(name, fieldType, access, fieldAnnotations);
+                var fieldStub = new FieldStub(name, resolvedFieldType, access, fieldAnnotations);
                 ClassStubVisitor.this.fields.add(fieldStub);
             }
         };
     }
 
     @Override
-    public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
-        if (name.equals("<clinit>")) {
+    public MethodVisitor visitMethod(
+        int access,
+        String name,
+        String descriptor,
+        String signature,
+        String[] exceptions
+    ) {
+        if (name.equals("<clinit>"))
             return null; // Skip static initializer
-        }
 
         List<Type> parameterTypes;
         Type returnType;
+        List<Type> signatureThrownTypes = List.of();
         List<TypeParameter> methodTypeParameters = new ArrayList<>();
         if (signature != null) {
             var signatureVisitor = new MethodSignatureVisitor();
@@ -86,12 +126,33 @@ public class ClassStubVisitor extends ClassVisitor {
             methodTypeParameters = signatureVisitor.typeParameters;
             parameterTypes = signatureVisitor.parameterTypes;
             returnType = signatureVisitor.returnType;
+            signatureThrownTypes = List.copyOf(signatureVisitor.thrownTypes);
         } else {
             parameterTypes = Arrays.stream(org.objectweb.asm.Type.getArgumentTypes(descriptor))
                 .map(Type::fromAsmType)
                 .toList();
 
             returnType = Type.fromAsmType(org.objectweb.asm.Type.getReturnType(descriptor));
+        }
+
+        int hiddenParameters = 0;
+        if (name.equals("<init>")) {
+            org.objectweb.asm.Type[] descriptorParameters = org.objectweb.asm.Type.getArgumentTypes(descriptor);
+            if ((modifiers & Opcodes.ACC_ENUM) != 0 && descriptorParameters.length >= 2
+                && descriptorParameters[0].getClassName().equals("java.lang.String")
+                && descriptorParameters[1].equals(org.objectweb.asm.Type.INT_TYPE)) {
+                hiddenParameters = 2;
+            } else if (innerInstance && descriptorParameters.length > 0
+                && descriptorParameters[0].getClassName().equals(enclosingClassName)) {
+                hiddenParameters = 1;
+            }
+
+            // Generic signatures can already omit the compiler-supplied constructor prefix.
+
+            if (hiddenParameters > 0
+                && parameterTypes.size() == descriptorParameters.length) {
+                parameterTypes = parameterTypes.subList(hiddenParameters, parameterTypes.size());
+            }
         }
 
         List<String> parameterNames = new ArrayList<>();
@@ -101,40 +162,47 @@ public class ClassStubVisitor extends ClassVisitor {
             parameterAnnotations.add(new ArrayList<>());
         }
 
-        List<Type> thrownTypes = exceptions == null
-                ? List.of()
-                : Arrays.stream(exceptions)
+        List<Type> descriptorThrownTypes = exceptions == null
+            ? List.of()
+            : Arrays.stream(exceptions)
                 .map(internalName -> Type.fromAsmType(org.objectweb.asm.Type.getObjectType(internalName)))
                 .toList();
+        List<Type> thrownTypes = signatureThrownTypes.isEmpty()
+            ? descriptorThrownTypes
+            : signatureThrownTypes;
         List<AnnotationStub> methodAnnotations = new ArrayList<>();
         return new MethodStubVisitor(
-                access,
-                name,
-                parameterTypes,
-                returnType,
-                parameterNames,
-                parameterAnnotations,
-                methodAnnotations,
-                methodTypeParameters,
-                thrownTypes
-        );
+            access,
+            name,
+            parameterTypes,
+            returnType,
+            parameterNames,
+            parameterAnnotations,
+            methodAnnotations,
+            methodTypeParameters,
+            thrownTypes,
+            hiddenParameters);
     }
 
+    /**
+     * Builds a class stub from the metadata collected so far.
+     *
+     * @return the class stub, or {@code null} if no class header was visited
+     */
     public ClassStub createClassStub() {
-        if (className == null) {
+        if (className == null)
             return null; // Class name is not available
-        }
 
-        //    String packageName,
-        //    String className,
-        //    List<TypeParameter> typeParameters,
-        //    Type superClass,
-        //    List<Type> interfaces,
-        //    List<FieldStub> fields,
-        //    List<MethodStub> methods,
-        //    List<ConstructorStub> constructors,
-        //    int modifiers,
-        //    List<AnnotationStub> annotations
+        // String packageName,
+        // String className,
+        // List<TypeParameter> typeParameters,
+        // Type superClass,
+        // List<Type> interfaces,
+        // List<FieldStub> fields,
+        // List<MethodStub> methods,
+        // List<ConstructorStub> constructors,
+        // int modifiers,
+        // List<AnnotationStub> annotations
         return new ClassStub(
             packageName,
             className,
@@ -145,8 +213,8 @@ public class ClassStubVisitor extends ClassVisitor {
             methods,
             constructors,
             modifiers,
-            annotations
-        );
+            annotations,
+            enclosingClassName);
     }
 
     private static class AnnotationStubVisitor extends AnnotationVisitor {
@@ -246,6 +314,22 @@ public class ClassStubVisitor extends ClassVisitor {
                     parent.typeArguments().add(typeVariable);
                 }
             }
+
+            finishIfComplete();
+        }
+
+        @Override
+        public void visitBaseType(char descriptor) {
+            this.result = Type.fromAsmType(org.objectweb.asm.Type.getType(String.valueOf(descriptor)));
+            finishIfComplete();
+        }
+
+        @Override
+        public SignatureVisitor visitArrayType() {
+            return new TypeSignatureVisitor(component -> {
+                this.result = new Type.ArrayType(component);
+                finishIfComplete();
+            });
         }
 
         @Override
@@ -265,13 +349,26 @@ public class ClassStubVisitor extends ClassVisitor {
         }
 
         @Override
+        public void visitTypeArgument() {
+            Type.ClassType parent = this.typeStack.peek();
+            if (parent != null) {
+                parent.typeArguments().add(new Type.WildcardType(null, true));
+            }
+        }
+
+        @Override
         public void visitEnd() {
             if (!this.typeStack.isEmpty()) {
                 this.typeStack.pop();
             }
 
+            finishIfComplete();
+        }
+
+        private void finishIfComplete() {
             if (this.typeStack.isEmpty() && this.onFinish != null && this.result != null) {
                 this.onFinish.accept(this.result);
+                this.result = null;
             }
         }
     }
@@ -279,6 +376,7 @@ public class ClassStubVisitor extends ClassVisitor {
     private static class MethodSignatureVisitor extends SignatureVisitor {
         private final List<TypeParameter> typeParameters = new ArrayList<>();
         private final List<Type> parameterTypes = new ArrayList<>();
+        private final List<Type> thrownTypes = new ArrayList<>();
         private Type returnType;
         private TypeParameter currentTypeParameter;
 
@@ -311,6 +409,11 @@ public class ClassStubVisitor extends ClassVisitor {
         public SignatureVisitor visitReturnType() {
             return new TypeSignatureVisitor(type -> returnType = type);
         }
+
+        @Override
+        public SignatureVisitor visitExceptionType() {
+            return new TypeSignatureVisitor(thrownTypes::add);
+        }
     }
 
     private class MethodStubVisitor extends MethodVisitor {
@@ -324,8 +427,21 @@ public class ClassStubVisitor extends ClassVisitor {
         private final List<TypeParameter> finalMethodTypeParameters;
         private final List<Type> thrownTypes;
         private int parameterIndex = 0;
+        private final int hiddenParameters;
+        private int annotationOffset;
 
-        public MethodStubVisitor(int access, String name, List<Type> parameterTypes, Type returnType, List<String> parameterNames, List<List<AnnotationStub>> parameterAnnotations, List<AnnotationStub> methodAnnotations, List<TypeParameter> finalMethodTypeParameters, List<Type> thrownTypes) {
+        public MethodStubVisitor(
+            int access,
+            String name,
+            List<Type> parameterTypes,
+            Type returnType,
+            List<String> parameterNames,
+            List<List<AnnotationStub>> parameterAnnotations,
+            List<AnnotationStub> methodAnnotations,
+            List<TypeParameter> finalMethodTypeParameters,
+            List<Type> thrownTypes,
+            int hiddenParameters
+        ) {
             super(Opcodes.ASM9);
             this.access = access;
             this.name = name;
@@ -336,19 +452,27 @@ public class ClassStubVisitor extends ClassVisitor {
             this.methodAnnotations = methodAnnotations;
             this.finalMethodTypeParameters = finalMethodTypeParameters;
             this.thrownTypes = List.copyOf(thrownTypes);
+            this.hiddenParameters = hiddenParameters;
+            this.annotationOffset = hiddenParameters;
         }
 
         @Override
         public void visitParameter(String name, int access) {
-            if (parameterIndex < parameterNames.size()) {
-                parameterNames.set(parameterIndex, name);
-                parameterIndex++;
+            int sourceIndex = parameterIndex++ - hiddenParameters;
+            if (sourceIndex >= 0 && sourceIndex < parameterNames.size()) {
+                parameterNames.set(sourceIndex, name);
             }
         }
 
         @Override
+        public void visitAnnotableParameterCount(int parameterCount, boolean visible) {
+            annotationOffset = Math.max(0, parameterCount - parameterTypes.size());
+        }
+
+        @Override
         public AnnotationVisitor visitParameterAnnotation(int parameterIndex, String descriptor, boolean visible) {
-            if (parameterIndex < parameterAnnotations.size()) {
+            parameterIndex -= annotationOffset;
+            if (parameterIndex >= 0 && parameterIndex < parameterAnnotations.size()) {
                 String annotationName = org.objectweb.asm.Type.getType(descriptor).getClassName();
                 return new AnnotationStubVisitor(annotationName, parameterAnnotations.get(parameterIndex)::add);
             }

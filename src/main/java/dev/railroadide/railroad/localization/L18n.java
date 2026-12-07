@@ -32,6 +32,8 @@ public class L18n {
     }
 
     /**
+     * Returns the current Language object.
+     *
      * @return the current Language object
      */
     public static Language getCurrentLanguage() {
@@ -40,6 +42,8 @@ public class L18n {
 
     /**
      * Returns the current language as an ObjectProperty.
+     *
+     * @return the current language property
      */
     public static ObjectProperty<Language> currentLanguageProperty() {
         return CURRENT_LANG;
@@ -63,6 +67,7 @@ public class L18n {
                 try (var reader = new InputStreamReader(langFileStream, StandardCharsets.UTF_8)) {
                     LANG_CACHE.load(reader);
                 }
+
                 LOGGER.debug("Language file {} loaded for plugin {}", langFileName, descriptor.getId());
 
                 CURRENT_LANG.setValue(language);
@@ -114,6 +119,7 @@ public class L18n {
         if (appBase != null) {
             streams.add(appBase);
         }
+
         List<InputStream> pluginBaseResources = PluginManager.loadResourcesFromAllPlugins(base);
         streams.addAll(pluginBaseResources);
 
@@ -122,6 +128,7 @@ public class L18n {
         if (appCurrent != null) {
             streams.add(appCurrent);
         }
+
         streams.addAll(pluginResources);
 
         return mergeLanguageFiles(streams.toArray(InputStream[]::new));
@@ -134,13 +141,13 @@ public class L18n {
     }
 
     private static Properties mergeLanguageFiles(InputStream... streams) throws IOException {
-        var mergedProperties = new Properties();
+        Properties mergedProperties = new Properties();
         for (InputStream stream : streams) {
             if (stream == null)
                 continue;
 
             try (Reader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
-                var tempProperties = new Properties();
+                Properties tempProperties = new Properties();
                 tempProperties.load(reader);
                 mergedProperties.putAll(tempProperties);
             }
@@ -174,10 +181,22 @@ public class L18n {
     }
 
     /**
+     * Checks whether the active localization bundle contains a translation for a key.
+     * This is useful for extensible labels where plugins may optionally contribute a
+     * translated name while retaining their declared display name as a fallback.
+     *
+     * @param key localization key to check
+     * @return whether a translation is currently available
+     */
+    public static boolean hasTranslation(String key) {
+        return key != null && !key.isBlank() && LANG_CACHE.containsKey(key);
+    }
+
+    /**
      * Localizes a string and formats it with the given arguments.
      * This is equivalent to String.format(L18n.localize(key), args...).
      *
-     * @param key  the localization key
+     * @param key the localization key
      * @param args the format arguments
      * @return the localized and formatted string
      */

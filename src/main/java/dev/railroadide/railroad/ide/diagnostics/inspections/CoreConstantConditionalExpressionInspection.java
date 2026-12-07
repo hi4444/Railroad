@@ -5,6 +5,7 @@ import dev.railroadide.railroad.ide.diagnostics.rules.java.JavaSemanticRules;
 import dev.railroadide.railroad.ide.sst.impl.java.JavaSemanticAnalyzer;
 import dev.railroadide.railroad.ide.sst.impl.java.JavaSyntaxKinds;
 import dev.railroadide.railroad.ide.sst.impl.java.JavaTokenType;
+import dev.railroadide.railroad.ide.sst.impl.java.JavaUnicodeEscapes;
 import dev.railroadide.railroad.ide.sst.semantic.api.Symbol;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxNode;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxToken;
@@ -15,16 +16,23 @@ import dev.railroadide.railroad.plugin.spi.inspection.JavaRuleContext;
 
 import java.util.*;
 
+/**
+ * Provides built-in Java inspections for {@link JavaSemanticRules#CONSTANT_CONDITIONAL_EXPRESSION_HARDCODED_LITERAL},
+ * {@link JavaSemanticRules#CONSTANT_CONDITIONAL_EXPRESSION_COMPILE_TIME_CONSTANT},
+ * {@link JavaSemanticRules#CONSTANT_CONDITIONAL_EXPRESSION_DATA_FLOW_CONSTANT}.
+ */
 @RegisteredInspection
 public class CoreConstantConditionalExpressionInspection implements JavaInspectionRuleProvider {
+    /**
+     * Stable identifier used to register this inspection provider.
+     */
     public static final String ID = "railroad:core-constant-conditional-expression";
     private static final Set<String> DATA_FLOW_ROOT_KINDS = Set.of(
         "JAVA_METHOD_DECLARATION",
         "JAVA_CONSTRUCTOR_DECLARATION",
         "JAVA_RECORD_COMPACT_CONSTRUCTOR",
         "JAVA_INSTANCE_INITIALIZER",
-        "JAVA_STATIC_INITIALIZER"
-    );
+        "JAVA_STATIC_INITIALIZER");
     private static final Set<String> DATA_FLOW_BARRIER_KINDS = Set.of(
         "JAVA_CLASS_DECLARATION",
         "JAVA_INTERFACE_DECLARATION",
@@ -34,8 +42,7 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
         "JAVA_METHOD_DECLARATION",
         "JAVA_CONSTRUCTOR_DECLARATION",
         "JAVA_RECORD_COMPACT_CONSTRUCTOR",
-        "JAVA_LAMBDA_EXPRESSION"
-    );
+        "JAVA_LAMBDA_EXPRESSION");
 
     @Override
     public String id() {
@@ -50,26 +57,25 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
                 JavaSemanticRules.CONSTANT_CONDITIONAL_EXPRESSION_HARDCODED_LITERAL.defaultSeverity(),
                 JavaSemanticRules.CONSTANT_CONDITIONAL_EXPRESSION_HARDCODED_LITERAL.messageTemplate(),
                 Set.of("core", "constant-conditions"),
-                CoreConstantConditionalExpressionInspection::reportConstantConditionalExpressionsWithHardcodedLiterals
-            ),
+                CoreConstantConditionalExpressionInspection::reportConstantConditionalExpressionsWithHardcodedLiterals),
             new SimpleJavaInspectionRule(
                 JavaSemanticRules.CONSTANT_CONDITIONAL_EXPRESSION_COMPILE_TIME_CONSTANT.id(),
                 JavaSemanticRules.CONSTANT_CONDITIONAL_EXPRESSION_COMPILE_TIME_CONSTANT.defaultSeverity(),
                 JavaSemanticRules.CONSTANT_CONDITIONAL_EXPRESSION_COMPILE_TIME_CONSTANT.messageTemplate(),
                 Set.of("core", "constant-conditions"),
-                CoreConstantConditionalExpressionInspection::reportConstantConditionalExpressionsWithCompileTimeConstants
-            ),
+                CoreConstantConditionalExpressionInspection::reportConstantConditionalExpressionsWithCompileTimeConstants),
             new SimpleJavaInspectionRule(
                 JavaSemanticRules.CONSTANT_CONDITIONAL_EXPRESSION_DATA_FLOW_CONSTANT.id(),
                 JavaSemanticRules.CONSTANT_CONDITIONAL_EXPRESSION_DATA_FLOW_CONSTANT.defaultSeverity(),
                 JavaSemanticRules.CONSTANT_CONDITIONAL_EXPRESSION_DATA_FLOW_CONSTANT.messageTemplate(),
                 Set.of("core", "constant-conditions"),
-                CoreConstantConditionalExpressionInspection::reportConstantConditionalExpressionsWithDataFlowConstants
-            )
-        );
+                CoreConstantConditionalExpressionInspection::reportConstantConditionalExpressionsWithDataFlowConstants));
     }
 
-    private static void reportConstantConditionalExpressionsWithHardcodedLiterals(JavaRuleContext context, JavaInspectionRuleReporter reporter) {
+    private static void reportConstantConditionalExpressionsWithHardcodedLiterals(
+        JavaRuleContext context,
+        JavaInspectionRuleReporter reporter
+    ) {
         context.traverse(node -> {
             String kindId = node.kind().id();
 
@@ -126,7 +132,12 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
         return null;
     }
 
-    private static void checkAndReportLiteral(JavaRuleContext context, JavaInspectionRuleReporter reporter, SyntaxNode conditionNode, String conditionType) {
+    private static void checkAndReportLiteral(
+        JavaRuleContext context,
+        JavaInspectionRuleReporter reporter,
+        SyntaxNode conditionNode,
+        String conditionType
+    ) {
         SyntaxNode inner = unwrapExpression(context, conditionNode);
         if (inner == null)
             return;
@@ -143,7 +154,10 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
         }
     }
 
-    private static void reportConstantConditionalExpressionsWithCompileTimeConstants(JavaRuleContext context, JavaInspectionRuleReporter reporter) {
+    private static void reportConstantConditionalExpressionsWithCompileTimeConstants(
+        JavaRuleContext context,
+        JavaInspectionRuleReporter reporter
+    ) {
         context.traverse(node -> {
             String kindId = node.kind().id();
 
@@ -175,7 +189,11 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
     }
 
     @SuppressWarnings("ConstantValue")
-    private static Boolean evaluateBooleanConstant(JavaRuleContext context, SyntaxNode node, Set<SyntaxNode> visitedDeclarators) {
+    private static Boolean evaluateBooleanConstant(
+        JavaRuleContext context,
+        SyntaxNode node,
+        Set<SyntaxNode> visitedDeclarators
+    ) {
         if (node == null)
             return null;
 
@@ -201,6 +219,7 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
         }
 
         // 2. Unary expressions
+
         if (JavaSyntaxKinds.UNARY_EXPRESSION.id().equals(kindId)) {
             SyntaxNode operand = context.firstExpressionChild(inner);
             if (operand == null)
@@ -218,6 +237,7 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
         }
 
         // 3. Binary expressions
+
         if (JavaSyntaxKinds.BINARY_EXPRESSION.id().equals(kindId)) {
             List<SyntaxNode> operands = context.directExpressionChildren(inner);
             if (operands.size() != 2)
@@ -261,7 +281,10 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
         return null;
     }
 
-    private static void reportConstantConditionalExpressionsWithDataFlowConstants(JavaRuleContext context, JavaInspectionRuleReporter reporter) {
+    private static void reportConstantConditionalExpressionsWithDataFlowConstants(
+        JavaRuleContext context,
+        JavaInspectionRuleReporter reporter
+    ) {
         for (SyntaxNode root : context.nodesOfKinds(DATA_FLOW_ROOT_KINDS)) {
             SyntaxNode blockNode = context.directChild(root, JavaSyntaxKinds.BLOCK.id());
             if (blockNode != null) {
@@ -270,7 +293,12 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
         }
     }
 
-    private static void analyzeBlockForDataFlowConstants(JavaRuleContext context, JavaInspectionRuleReporter reporter, SyntaxNode blockNode, Map<String, Boolean> knownFacts) {
+    private static void analyzeBlockForDataFlowConstants(
+        JavaRuleContext context,
+        JavaInspectionRuleReporter reporter,
+        SyntaxNode blockNode,
+        Map<String, Boolean> knownFacts
+    ) {
         if (blockNode == null || DATA_FLOW_BARRIER_KINDS.contains(blockNode.kind().id()))
             return;
 
@@ -280,8 +308,10 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
             for (SyntaxNode node : blockNode.children()) {
                 if (node instanceof SyntaxToken)
                     continue;
+
                 analyzeBlockForDataFlowConstants(context, reporter, node, scopedFacts);
             }
+
             return;
         }
 
@@ -301,6 +331,7 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
                     knownFacts.remove(name);
                 }
             }
+
             return;
         }
 
@@ -309,6 +340,7 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
             if (expression != null) {
                 applyExpressionFacts(context, expression, knownFacts);
             }
+
             return;
         }
 
@@ -323,6 +355,7 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
                 if (branchFact != null) {
                     thenBranchFacts.put(branchFact.variableName(), branchFact.truthValue());
                 }
+
                 analyzeBlockForDataFlowConstants(context, reporter, thenBranch, thenBranchFacts);
             }
 
@@ -332,8 +365,10 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
                 if (branchFact != null) {
                     elseBranchFacts.put(branchFact.variableName(), !branchFact.truthValue());
                 }
+
                 analyzeBlockForDataFlowConstants(context, reporter, elseBranch, elseBranchFacts);
             }
+
             return;
         }
 
@@ -348,8 +383,10 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
                 if (branchFact != null) {
                     bodyFacts.put(branchFact.variableName(), branchFact.truthValue());
                 }
+
                 analyzeBlockForDataFlowConstants(context, reporter, body, bodyFacts);
             }
+
             return;
         }
 
@@ -379,19 +416,26 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
                         loopFacts.put(branchFact.variableName(), branchFact.truthValue());
                     }
                 }
+
                 analyzeBlockForDataFlowConstants(context, reporter, body, loopFacts);
             }
+
             return;
         }
 
         for (SyntaxNode child : blockNode.children()) {
             if (child instanceof SyntaxToken)
                 continue;
+
             analyzeBlockForDataFlowConstants(context, reporter, child, knownFacts);
         }
     }
 
-    private static Boolean evaluateInitializerAsBooleanConstant(JavaRuleContext context, SyntaxNode declaratorNode, Map<String, Boolean> knownFacts) {
+    private static Boolean evaluateInitializerAsBooleanConstant(
+        JavaRuleContext context,
+        SyntaxNode declaratorNode,
+        Map<String, Boolean> knownFacts
+    ) {
         SyntaxNode initializer = initializerOf(context, declaratorNode);
 
         if (initializer == null)
@@ -453,7 +497,11 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
         return context.firstIdentifierLikeTokenText(inner);
     }
 
-    private static void applyExpressionFacts(JavaRuleContext context, SyntaxNode expression, Map<String, Boolean> knownFacts) {
+    private static void applyExpressionFacts(
+        JavaRuleContext context,
+        SyntaxNode expression,
+        Map<String, Boolean> knownFacts
+    ) {
         SyntaxNode inner = unwrapExpression(context, expression);
         if (inner == null || !Objects.equals(inner.kind().id(), JavaSyntaxKinds.ASSIGNMENT_EXPRESSION.id()))
             return;
@@ -518,7 +566,11 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
         return null;
     }
 
-    private static Boolean evaluateNamedBooleanConstant(JavaRuleContext context, SyntaxNode node, Set<SyntaxNode> visitedDeclarators) {
+    private static Boolean evaluateNamedBooleanConstant(
+        JavaRuleContext context,
+        SyntaxNode node,
+        Set<SyntaxNode> visitedDeclarators
+    ) {
         Symbol symbol = context.resolvedSymbol(node).orElse(null);
         if (symbol == null)
             return null;
@@ -540,7 +592,11 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
         }
     }
 
-    private static Boolean evaluateBooleanDataFlowConstant(JavaRuleContext context, SyntaxNode node, Map<String, Boolean> knownFacts) {
+    private static Boolean evaluateBooleanDataFlowConstant(
+        JavaRuleContext context,
+        SyntaxNode node,
+        Map<String, Boolean> knownFacts
+    ) {
         if (node == null)
             return null;
 
@@ -562,9 +618,8 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
                 List<SyntaxNode> expressions = context.directExpressionChildren(inner);
                 for (SyntaxNode expression : expressions) {
                     if (evaluateBooleanDataFlowConstant(context, expression, knownFacts) == null
-                        && evaluateBooleanConstant(context, unwrapExpression(context, expression)) == null) {
+                        && evaluateBooleanConstant(context, unwrapExpression(context, expression)) == null)
                         return null;
-                    }
                 }
             }
 
@@ -596,11 +651,13 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
                     if ("&&".equals(operator)) {
                         if (Boolean.FALSE.equals(leftValue) || Boolean.FALSE.equals(rightValue))
                             return false;
+
                         if (leftValue != null && rightValue != null)
                             return leftValue && rightValue;
                     } else if ("||".equals(operator)) {
                         if (Boolean.TRUE.equals(leftValue) || Boolean.TRUE.equals(rightValue))
                             return true;
+
                         if (leftValue != null && rightValue != null)
                             return leftValue || rightValue;
                     }
@@ -637,7 +694,6 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
 
         return null;
     }
-
 
     private static boolean isAssignableTo(JavaRuleContext context, SyntaxNode node, Set<String> trackedVariables) {
         String kindId = node.kind().id();
@@ -710,8 +766,9 @@ public class CoreConstantConditionalExpressionInspection implements JavaInspecti
 
     private static String firstNonTriviaTokenText(SyntaxNode node) {
         for (SyntaxToken token : JavaSemanticAnalyzer.leafTokens(node)) {
-            if (!JavaSemanticAnalyzer.isTriviaToken(token) && !JavaSemanticAnalyzer.isMissingTokenKind(token.kind().id()))
-                return token.text();
+            if (!JavaSemanticAnalyzer.isTriviaToken(token)
+                && !JavaSemanticAnalyzer.isMissingTokenKind(token.kind().id()))
+                return JavaUnicodeEscapes.translate(token.text());
         }
 
         return null;

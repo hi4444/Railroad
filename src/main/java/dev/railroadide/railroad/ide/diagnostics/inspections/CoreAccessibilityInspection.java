@@ -1,5 +1,6 @@
 package dev.railroadide.railroad.ide.diagnostics.inspections;
 
+import dev.railroadide.railroad.ide.sst.java.api.JavaSymbolKind;
 import dev.railroadide.railroad.ide.diagnostics.RegisteredInspection;
 import dev.railroadide.railroad.ide.diagnostics.rules.java.JavaSemanticRules;
 import dev.railroadide.railroad.ide.sst.semantic.api.Symbol;
@@ -10,11 +11,19 @@ import dev.railroadide.railroad.plugin.spi.inspection.JavaInspectionRuleProvider
 import dev.railroadide.railroad.plugin.spi.inspection.JavaInspectionRuleReporter;
 import dev.railroadide.railroad.plugin.spi.inspection.JavaRuleContext;
 
+import java.lang.reflect.Modifier;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * Provides built-in Java inspections for {@link JavaSemanticRules#INACCESSIBLE_TYPE},
+ * {@link JavaSemanticRules#INACCESSIBLE_MEMBER}, {@link JavaSemanticRules#INACCESSIBLE_CALL}.
+ */
 @RegisteredInspection
 public final class CoreAccessibilityInspection implements JavaInspectionRuleProvider {
+    /**
+     * Stable identifier used to register this inspection provider.
+     */
     public static final String ID = "railroad:core-accessibility";
 
     private static final List<JavaInspectionRule> RULES = List.of(
@@ -23,23 +32,19 @@ public final class CoreAccessibilityInspection implements JavaInspectionRuleProv
             JavaSemanticRules.INACCESSIBLE_TYPE.defaultSeverity(),
             JavaSemanticRules.INACCESSIBLE_TYPE.messageTemplate(),
             Set.of("core", "accessibility", "types"),
-            CoreAccessibilityInspection::reportInaccessibleTypes
-        ),
+            CoreAccessibilityInspection::reportInaccessibleTypes),
         new SimpleJavaInspectionRule(
             JavaSemanticRules.INACCESSIBLE_MEMBER.id(),
             JavaSemanticRules.INACCESSIBLE_MEMBER.defaultSeverity(),
             JavaSemanticRules.INACCESSIBLE_MEMBER.messageTemplate(),
             Set.of("core", "accessibility", "members"),
-            CoreAccessibilityInspection::reportInaccessibleMembers
-        ),
+            CoreAccessibilityInspection::reportInaccessibleMembers),
         new SimpleJavaInspectionRule(
             JavaSemanticRules.INACCESSIBLE_CALL.id(),
             JavaSemanticRules.INACCESSIBLE_CALL.defaultSeverity(),
             JavaSemanticRules.INACCESSIBLE_CALL.messageTemplate(),
             Set.of("core", "accessibility", "calls"),
-            CoreAccessibilityInspection::reportInaccessibleCalls
-        )
-    );
+            CoreAccessibilityInspection::reportInaccessibleCalls));
 
     @Override
     public String id() {
@@ -57,8 +62,10 @@ public final class CoreAccessibilityInspection implements JavaInspectionRuleProv
                 String qualifiedTypeName = context.resolveQualifiedTypeName(node);
                 if (qualifiedTypeName == null || qualifiedTypeName.isBlank())
                     return;
+
                 if (context.isTypeAccessible(qualifiedTypeName, node))
                     return;
+
                 reporter.report(node, context.simpleTypeName(qualifiedTypeName));
                 return;
             }
@@ -69,9 +76,11 @@ public final class CoreAccessibilityInspection implements JavaInspectionRuleProv
             Symbol resolved = context.resolvedSymbol(node).orElse(null);
             if (resolved == null || !context.isTypeSymbol(resolved.kind()))
                 return;
+
             String qualifiedTypeName = resolved.qualifiedName().orElse(resolved.simpleName());
             if (context.isTypeAccessible(qualifiedTypeName, node))
                 return;
+
             reporter.report(node, resolved.simpleName());
         });
     }
@@ -80,8 +89,9 @@ public final class CoreAccessibilityInspection implements JavaInspectionRuleProv
         context.traverse(node -> {
             if ("JAVA_FIELD_ACCESS_EXPRESSION".equals(node.kind().id())) {
                 Symbol resolved = context.resolvedSymbol(node).orElse(null);
-                if (resolved == null || resolved.kind() != SymbolKind.FIELD)
+                if (resolved == null || resolved.kind() != JavaSymbolKind.FIELD)
                     return;
+
                 if (ownerTypeInaccessible(context, resolved, node) || context.isSymbolAccessible(resolved, node))
                     return;
 
@@ -94,10 +104,12 @@ public final class CoreAccessibilityInspection implements JavaInspectionRuleProv
                 return;
 
             Symbol resolved = context.resolvedSymbol(node).orElse(null);
-            if (resolved == null || resolved.kind() != SymbolKind.FIELD)
+            if (resolved == null || resolved.kind() != JavaSymbolKind.FIELD)
                 return;
+
             if (ownerTypeInaccessible(context, resolved, node) || context.isSymbolAccessible(resolved, node))
                 return;
+
             reporter.report(node, resolved.simpleName());
         });
     }
@@ -107,8 +119,9 @@ public final class CoreAccessibilityInspection implements JavaInspectionRuleProv
             String kindId = node.kind().id();
             if ("JAVA_METHOD_INVOCATION_EXPRESSION".equals(kindId)) {
                 Symbol resolved = context.resolvedSymbol(node).orElse(null);
-                if (resolved == null || resolved.kind() != SymbolKind.METHOD)
+                if (resolved == null || resolved.kind() != JavaSymbolKind.METHOD)
                     return;
+
                 if (ownerTypeInaccessible(context, resolved, node) || context.isSymbolAccessible(resolved, node))
                     return;
 
@@ -121,8 +134,13 @@ public final class CoreAccessibilityInspection implements JavaInspectionRuleProv
                 return;
 
             Symbol resolved = context.resolvedSymbol(node).orElse(null);
-            if (resolved == null || resolved.kind() != SymbolKind.CONSTRUCTOR)
+            if (resolved == null || resolved.kind() != JavaSymbolKind.CONSTRUCTOR)
                 return;
+
+            if (Modifier.isProtected(context.symbolModifiers(resolved))
+                && context.directChild(node, "JAVA_ANONYMOUS_CLASS_BODY") != null)
+                return;
+
             if (ownerTypeInaccessible(context, resolved, node) || context.isSymbolAccessible(resolved, node))
                 return;
 
@@ -130,8 +148,10 @@ public final class CoreAccessibilityInspection implements JavaInspectionRuleProv
             String displayName = typeRef == null
                 ? context.ownerQualifiedName(resolved).orElse(resolved.simpleName())
                 : context.canonicalTypeText(typeRef);
-            if (displayName == null || displayName.isBlank())
+            if (displayName == null || displayName.isBlank()) {
                 displayName = resolved.simpleName();
+            }
+
             reporter.report(typeRef == null ? node : typeRef, context.simpleTypeName(displayName));
         });
     }

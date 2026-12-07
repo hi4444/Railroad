@@ -11,21 +11,29 @@ import dev.railroadide.railroad.settings.TerminalFontMode;
 import dev.railroadide.railroad.utility.OperatingSystem;
 import dev.railroadide.railroad.utility.ShutdownHooks;
 import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
+import javafx.collections.ListChangeListener;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.paint.Color;
+import javafx.scene.web.WebView;
 import javafx.stage.Window;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import com.google.gson.JsonElement;
+import javafx.scene.layout.Background;
 
 /**
  * Creates configured TerminalFX instances pointing at a specific project path.
  */
+// TODO: Create a way for terminals to live in a globally accessible list so we don't have to try and search for them in
+// the scene graph
 public final class TerminalFactory {
     private static final String DEFAULT_FONT_STACK = "\"Cascadia Mono\", \"JetBrains Mono\", \"Consolas\", monospace";
     private static final Set<Terminal> OPEN_TERMINALS = Collections.newSetFromMap(new ConcurrentHashMap<>());
@@ -33,32 +41,43 @@ public final class TerminalFactory {
         "Microsoft.WindowsTerminal_8wekyb3d8bbwe",
         "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe",
         "Microsoft.WindowsTerminalDev_8wekyb3d8bbwe",
-        "Microsoft.WindowsTerminalCanary_8wekyb3d8bbwe"
-    );
+        "Microsoft.WindowsTerminalCanary_8wekyb3d8bbwe");
 
     private TerminalFactory() {
     }
 
     static {
-        Settings.TERMINAL_FONT_MODE.addListener((oldValue, newValue) -> refreshOpenTerminals());
-        Settings.TERMINAL_INSTALLED_FONT.addListener((oldValue, newValue) -> refreshOpenTerminals());
-        Settings.TERMINAL_CUSTOM_FONT_FAMILY.addListener((oldValue, newValue) -> refreshOpenTerminals());
-        Settings.WINDOWS_TERMINAL_SETTINGS_PATH.addListener((oldValue, newValue) -> refreshOpenTerminals());
+        Settings.TERMINAL_FONT_MODE.addListener((_, _) -> refreshOpenTerminals());
+        Settings.TERMINAL_INSTALLED_FONT.addListener((_, _) -> refreshOpenTerminals());
+        Settings.TERMINAL_CUSTOM_FONT_FAMILY.addListener((_, _) -> refreshOpenTerminals());
+        Settings.WINDOWS_TERMINAL_SETTINGS_PATH.addListener((_, _) -> refreshOpenTerminals());
         ShutdownHooks.addHook(TerminalFactory::shutdownOpenTerminals);
     }
 
+    /**
+     * Creates and registers a terminal session in the supplied directory.
+     *
+     * @param path working directory for the terminal session
+     * @return registered terminal control
+     */
     public static Terminal create(Path path) {
-        var terminalConfig = createTerminalConfig();
+        TerminalConfig terminalConfig = createTerminalConfig();
         var terminalBuilder = new TerminalBuilder(terminalConfig);
         terminalBuilder.setTerminalPath(path);
         Terminal terminal = terminalBuilder.newTerminal().getTerminal();
         registerTerminal(terminal);
+        installTerminalSurface(terminal);
         return terminal;
     }
 
+    /**
+     * Builds terminal colors, font, and operating-system shell configuration.
+     *
+     * @return new terminal configuration
+     */
     public static TerminalConfig createTerminalConfig() {
         var terminalConfig = new TerminalConfig();
-        terminalConfig.setBackgroundColor(Color.rgb(16, 16, 16));
+        terminalConfig.setBackgroundColor(Color.web("#242932"));
         terminalConfig.setForegroundColor(Color.rgb(240, 240, 240));
         terminalConfig.setCursorColor(Color.rgb(255, 0, 0, 0.5));
         terminalConfig.setFontFamily(resolveTerminalFontFamily());
@@ -68,8 +87,7 @@ public final class TerminalFactory {
                 "powershell.exe -NoLogo -NoExit -Command " +
                     "\"[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false); " +
                     "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); " +
-                    "chcp 65001 > $null\""
-            );
+                    "chcp 65001 > $null\"");
         }
 
         return terminalConfig;
@@ -81,7 +99,6 @@ public final class TerminalFactory {
             return;
         }
 
-        TerminalConfig terminalConfig = createTerminalConfig();
         Set<Terminal> terminals = new LinkedHashSet<>();
         for (Window window : Window.getWindows()) {
             Scene scene = window.getScene();
@@ -92,8 +109,65 @@ public final class TerminalFactory {
         }
 
         for (Terminal terminal : terminals) {
-            terminal.updatePrefs(terminalConfig);
+            terminal.updatePrefs(createTerminalConfig(terminal));
         }
+    }
+
+    private static TerminalConfig createTerminalConfig(Terminal terminal) {
+        TerminalConfig config = createTerminalConfig();
+        Background background = terminal.getBackground();
+        if (background != null && !background.getFills().isEmpty()
+            && background.getFills().getFirst().getFill() instanceof Color color) {
+            config.setBackgroundColor(color);
+        }
+
+        return config;
+    }
+
+    private static void installTerminalSurface(Terminal terminal) {
+        terminal.getStyleClass().add("ide-terminal");
+        // TerminalFX binds its WebView to the entire pane, ignoring CSS insets.
+        terminal.getChildren().addListener((ListChangeListener<Node>) change -> {
+            while (change.next()) {
+                for (Node child : change.getAddedSubList()) {
+                    insetTerminalViewport(terminal, child);
+                }
+            }
+        });
+
+        terminal.getChildren().forEach(child -> insetTerminalViewport(terminal, child));
+        var ready = new AtomicBoolean();
+        // CSS is the source of truth for both the surrounding pane and the WebView terminal.
+        terminal.backgroundProperty().addListener((_, _, _) -> {
+            TerminalConfig config = createTerminalConfig(terminal);
+            if (ready.get()) {
+                terminal.updatePrefs(config);
+            }
+        });
+
+        terminal.onTerminalFxReady(() -> Platform.runLater(() -> {
+            if (!OPEN_TERMINALS.contains(terminal))
+                return;
+
+            ready.set(true);
+            terminal.updatePrefs(createTerminalConfig(terminal));
+        }));
+    }
+
+    private static void insetTerminalViewport(Terminal terminal, Node child) {
+        if (!(child instanceof WebView view))
+            return;
+
+        view.layoutXProperty().bind(Bindings.createDoubleBinding(
+            () -> terminal.getInsets().getLeft(), terminal.insetsProperty()));
+        view.layoutYProperty().bind(Bindings.createDoubleBinding(
+            () -> terminal.getInsets().getTop(), terminal.insetsProperty()));
+        view.prefWidthProperty().bind(Bindings.createDoubleBinding(
+            () -> Math.max(0, terminal.getWidth() - terminal.getInsets().getLeft() - terminal.getInsets().getRight()),
+            terminal.widthProperty(), terminal.insetsProperty()));
+        view.prefHeightProperty().bind(Bindings.createDoubleBinding(
+            () -> Math.max(0, terminal.getHeight() - terminal.getInsets().getTop() - terminal.getInsets().getBottom()),
+            terminal.heightProperty(), terminal.insetsProperty()));
     }
 
     private static void collectTerminals(Node node, Set<Terminal> terminals) {
@@ -133,13 +207,12 @@ public final class TerminalFactory {
     private static void registerTerminal(Terminal terminal) {
         OPEN_TERMINALS.add(terminal);
 
-        terminal.sceneProperty().addListener((obs, oldScene, newScene) -> {
+        terminal.sceneProperty().addListener((_, _, newScene) -> {
             if (newScene == null)
                 return;
 
             registerWindowListener(terminal, newScene.getWindow());
-            newScene.windowProperty().addListener((sceneObs, oldWindow, newWindow) ->
-                registerWindowListener(terminal, newWindow));
+            newScene.windowProperty().addListener((_, _, newWindow) -> registerWindowListener(terminal, newWindow));
         });
     }
 
@@ -147,9 +220,9 @@ public final class TerminalFactory {
         if (window == null)
             return;
 
-        window.showingProperty().addListener((windowObs, wasShowing, isShowing) -> {
+        window.showingProperty().addListener((_, _, isShowing) -> {
             if (!isShowing) {
-                closeTerminal(terminal);
+                close(terminal);
             }
         });
     }
@@ -164,7 +237,12 @@ public final class TerminalFactory {
         }
     }
 
-    private static void closeTerminal(Terminal terminal) {
+    /**
+     * Destroys the terminal process, closes its streams, and unregisters the terminal.
+     *
+     * @param terminal terminal whose process and streams should be closed; null is ignored
+     */
+    public static void close(Terminal terminal) {
         if (terminal == null)
             return;
 
@@ -237,7 +315,8 @@ public final class TerminalFactory {
                 if (defaultsFont.isPresent())
                     return defaultsFont;
             } catch (Exception exception) {
-                Railroad.LOGGER.debug("Failed to resolve Windows Terminal font settings from {}", settingsPath, exception);
+                Railroad.LOGGER.debug("Failed to resolve Windows Terminal font settings from {}", settingsPath,
+                    exception);
             }
         }
 
@@ -263,7 +342,8 @@ public final class TerminalFactory {
         }
 
         candidates.add(localAppDataPath.resolve("Microsoft").resolve("Windows Terminal").resolve("settings.json"));
-        candidates.add(localAppDataPath.resolve("Microsoft").resolve("Windows Terminal Preview").resolve("settings.json"));
+        candidates
+            .add(localAppDataPath.resolve("Microsoft").resolve("Windows Terminal Preview").resolve("settings.json"));
 
         candidates.addAll(findInstalledWindowsTerminalPackageSettings(packagesPath));
 
@@ -292,7 +372,7 @@ public final class TerminalFactory {
         if (defaultProfileId == null || !profiles.has("list") || !profiles.get("list").isJsonArray())
             return Optional.empty();
 
-        for (var element : profiles.getAsJsonArray("list")) {
+        for (JsonElement element : profiles.getAsJsonArray("list")) {
             if (!element.isJsonObject())
                 continue;
 

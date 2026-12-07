@@ -8,22 +8,16 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.Deque;
-import java.util.List;
-import java.util.Set;
+import java.util.*;
 
-final class JavaParserParitySupport {
-    static final Set<String> TOP_LEVEL_TYPE_KIND_IDS = Set.of(
-            JavaSyntaxKinds.CLASS_DECLARATION.id(),
-            JavaSyntaxKinds.INTERFACE_DECLARATION.id(),
-            JavaSyntaxKinds.ENUM_DECLARATION.id(),
-            JavaSyntaxKinds.ANNOTATION_TYPE_DECLARATION.id(),
-            JavaSyntaxKinds.RECORD_DECLARATION.id(),
-            JavaSyntaxKinds.EMPTY_TYPE_DECLARATION.id()
-    );
+public final class JavaParserParitySupport {
+    public static final Set<String> TOP_LEVEL_TYPE_KIND_IDS = Set.of(
+        JavaSyntaxKinds.CLASS_DECLARATION.id(),
+        JavaSyntaxKinds.INTERFACE_DECLARATION.id(),
+        JavaSyntaxKinds.ENUM_DECLARATION.id(),
+        JavaSyntaxKinds.ANNOTATION_TYPE_DECLARATION.id(),
+        JavaSyntaxKinds.RECORD_DECLARATION.id(),
+        JavaSyntaxKinds.EMPTY_TYPE_DECLARATION.id());
 
     private static final String MISSING_TOKEN_PREFIX = "JAVA_MISSING_";
     private static final String MODULE_DIRECTIVE_SUFFIX = "_DIRECTIVE";
@@ -31,7 +25,7 @@ final class JavaParserParitySupport {
     private JavaParserParitySupport() {
     }
 
-    static List<Path> collectProjectJavaSources() throws IOException {
+    public static List<Path> collectProjectJavaSources() throws IOException {
         List<Path> roots = List.of(Path.of("src", "main", "java"), Path.of("src", "test", "java"));
         List<Path> files = new ArrayList<>();
         for (Path root : roots) {
@@ -40,8 +34,8 @@ final class JavaParserParitySupport {
 
             try (var stream = Files.walk(root)) {
                 stream.filter(Files::isRegularFile)
-                        .filter(path -> path.toString().endsWith(".java"))
-                        .forEach(files::add);
+                    .filter(path -> path.toString().endsWith(".java"))
+                    .forEach(files::add);
             }
         }
 
@@ -49,20 +43,19 @@ final class JavaParserParitySupport {
         return List.copyOf(files);
     }
 
-    static ParityResult analyzeSyntaxOnly(String source) {
+    public static ParityResult analyzeSyntaxOnly(String source) {
         SyntaxTree syntaxTree = JavaSyntaxParser.parse(source);
         String syntaxText = JavaParserTestSupport.syntaxText(syntaxTree);
         TopLevelShape syntaxTopLevelShape = topLevelShapeFromSyntax(syntaxTree);
         SyntaxDiagnostics syntaxDiagSummary = summarizeSyntaxDiagnostics(syntaxTree);
         return new ParityResult(
-                source,
-                syntaxText,
-                syntaxTopLevelShape,
-                syntaxDiagSummary
-        );
+            source,
+            syntaxText,
+            syntaxTopLevelShape,
+            syntaxDiagSummary);
     }
 
-    static List<String> syntaxOnlyIssues(ParityResult result) {
+    public static List<String> syntaxOnlyIssues(ParityResult result) {
         List<String> issues = new ArrayList<>();
         if (!result.source().equals(result.syntaxText())) {
             issues.add("syntax roundtrip mismatch (source and syntax text differ)");
@@ -70,33 +63,34 @@ final class JavaParserParitySupport {
 
         if (result.syntaxDiagnostics().errors() != 0) {
             issues.add("syntax parser produced recovery markers (errors=" + result.syntaxDiagnostics().errors() +
-                    ", missingTokens=" + result.syntaxDiagnostics().missingTokens() +
-                    ", errorNodes=" + result.syntaxDiagnostics().errorNodes() + ")");
+                ", missingTokens=" + result.syntaxDiagnostics().missingTokens() +
+                ", errorNodes=" + result.syntaxDiagnostics().errorNodes() + ")");
         }
 
         return List.copyOf(issues);
     }
 
-    static String formatIssues(Path sourcePath, List<String> issues, ParityResult result) {
-        StringBuilder builder = new StringBuilder();
+    public static String formatIssues(Path sourcePath, List<String> issues, ParityResult result) {
+        var builder = new StringBuilder();
         builder.append(sourcePath).append('\n');
         builder.append("syntaxTopLevel=").append(result.syntaxTopLevelShape()).append('\n');
         builder.append("syntaxDiagnostics=").append(result.syntaxDiagnostics()).append('\n');
         for (String issue : issues) {
             builder.append("- ").append(issue).append('\n');
         }
+
         return builder.toString().trim();
     }
 
-    static String formatIssues(String label, List<String> issues, ParityResult result) {
+    public static String formatIssues(String label, List<String> issues, ParityResult result) {
         return formatIssues(Path.of(label), issues, result);
     }
 
     private static SyntaxDiagnostics summarizeSyntaxDiagnostics(SyntaxTree syntaxTree) {
         long missingTokens = JavaParserTestSupport.collectSyntaxTokens(syntaxTree).stream()
-                .map(token -> token.kind().id())
-                .filter(kindId -> kindId.equals(SyntaxKind.MISSING_TOKEN.id()) || kindId.startsWith(MISSING_TOKEN_PREFIX))
-                .count();
+            .map(token -> token.kind().id())
+            .filter(kindId -> kindId.equals(SyntaxKind.MISSING_TOKEN.id()) || kindId.startsWith(MISSING_TOKEN_PREFIX))
+            .count();
 
         long errorNodes = countNodesOfKind(syntaxTree.root(), JavaSyntaxKinds.ERROR.id());
         long errors = missingTokens + errorNodes;
@@ -109,12 +103,15 @@ final class JavaParserParitySupport {
         stack.push(root);
         while (!stack.isEmpty()) {
             SyntaxNode node = stack.pop();
-            if (node.kind().id().equals(kindId))
+            if (node.kind().id().equals(kindId)) {
                 count++;
+            }
+
             for (SyntaxNode child : node.children()) {
                 stack.push(child);
             }
         }
+
         return count;
     }
 
@@ -149,36 +146,39 @@ final class JavaParserParitySupport {
         while (!stack.isEmpty()) {
             SyntaxNode node = stack.pop();
             String kindId = node.kind().id();
-            if (kindId.startsWith("JAVA_MODULE_") && kindId.endsWith(MODULE_DIRECTIVE_SUFFIX))
+            if (kindId.startsWith("JAVA_MODULE_") && kindId.endsWith(MODULE_DIRECTIVE_SUFFIX)) {
                 count++;
+            }
+
             for (SyntaxNode child : node.children()) {
                 stack.push(child);
             }
         }
+
         return count;
     }
 
-    static String readSource(Path file) throws IOException {
+    public static String readSource(Path file) throws IOException {
         return Files.readString(file, StandardCharsets.UTF_8);
     }
 
-    record TopLevelShape(
-            int packageDeclarations,
-            int importDeclarations,
-            int typeDeclarations,
-            int moduleDeclarations,
-            int moduleDirectives
+    public record TopLevelShape(
+        int packageDeclarations,
+        int importDeclarations,
+        int typeDeclarations,
+        int moduleDeclarations,
+        int moduleDirectives
     ) {
     }
 
-    record SyntaxDiagnostics(long errors, long warnings, long missingTokens, long errorNodes) {
+    public record SyntaxDiagnostics(long errors, long warnings, long missingTokens, long errorNodes) {
     }
 
-    record ParityResult(
-            String source,
-            String syntaxText,
-            TopLevelShape syntaxTopLevelShape,
-            SyntaxDiagnostics syntaxDiagnostics
+    public record ParityResult(
+        String source,
+        String syntaxText,
+        TopLevelShape syntaxTopLevelShape,
+        SyntaxDiagnostics syntaxDiagnostics
     ) {
     }
 }

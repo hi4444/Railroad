@@ -1,8 +1,8 @@
 package dev.railroadide.railroad.ide.ui.git.diff;
 
 import dev.railroadide.railroad.Railroad;
-import dev.railroadide.railroad.ide.syntaxhighlighting.JsonSyntaxHighlighting;
-import dev.railroadide.railroad.ide.syntaxhighlighting.TreeSitterJavaSyntaxHighlighting;
+import dev.railroadide.railroad.ide.language.LanguageCapabilities;
+import dev.railroadide.railroad.ide.language.LanguageSupportRegistry;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.ui.RRBorderPane;
 import dev.railroadide.railroad.ui.RRHBox;
@@ -29,7 +29,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
-public class GitDiffPane extends RRBorderPane {
+/**
+ * Displays a read-only file diff or supplied diff text with line gutters and status placeholders.
+ */
+public class GitDiffPane extends RRBorderPane implements AutoCloseable {
     private static final String DEFAULT_TITLE = "Git Diff";
     private static final String PLACEHOLDER_NO_FILE_KEY = "railroad.git.diff.placeholder.no_file";
     private static final String PLACEHOLDER_NO_REPO_KEY = "railroad.git.diff.placeholder.no_repo";
@@ -39,6 +42,7 @@ public class GitDiffPane extends RRBorderPane {
 
     private final ObjectProperty<Path> filePath = new SimpleObjectProperty<>();
     private final GitManager gitManager;
+    private final Project project;
     private final CodeArea diffArea = new CodeArea();
     private final LocalizedText placeholderText = new LocalizedText(PLACEHOLDER_NO_FILE_KEY);
     private final StringProperty title = new SimpleStringProperty(DEFAULT_TITLE);
@@ -47,12 +51,21 @@ public class GitDiffPane extends RRBorderPane {
         thread.setDaemon(true);
         return thread;
     });
+
     private final AtomicInteger generation = new AtomicInteger();
+    private final ShutdownHooks.Registration shutdownRegistration;
     private List<RenderLine> renderLines = List.of();
     private int oldNumberDigits = 1;
     private int newNumberDigits = 1;
 
+    /**
+     * Creates a diff viewer for the project, optionally loading an initial file.
+     *
+     * @param project project whose files and workspace are being displayed
+     * @param filePath file whose changes should be displayed, or null for no selected file
+     */
     public GitDiffPane(Project project, Path filePath) {
+        this.project = project;
         this.gitManager = project.getGitManager();
 
         getStyleClass().add("git-diff-pane-root");
@@ -69,30 +82,63 @@ public class GitDiffPane extends RRBorderPane {
             showPlaceholder(PLACEHOLDER_NO_FILE_KEY);
         }
 
-        this.filePath.addListener((obs, oldPath, newPath) -> {
+        this.filePath.addListener((_, _, newPath) -> {
             title.set(resolveTitle(newPath));
             requestDiff(newPath);
         });
 
-        ShutdownHooks.addHook(executor::shutdownNow);
+        shutdownRegistration = ShutdownHooks.registerHook(executor::shutdownNow);
     }
 
+    /**
+     * Creates a diff viewer for the project, optionally loading an initial file.
+     *
+     * @param project project whose files and workspace are being displayed
+     */
     public GitDiffPane(Project project) {
         this(project, null);
     }
 
+    @Override
+    public void close() {
+        generation.incrementAndGet();
+        shutdownRegistration.close();
+        executor.shutdownNow();
+    }
+
+    /**
+     * Exposes the selected file and triggers diff loading when it changes.
+     *
+     * @return mutable selected-file property
+     */
     public ObjectProperty<Path> filePathProperty() {
         return filePath;
     }
 
+    /**
+     * Returns the file currently selected for diff display.
+     *
+     * @return selected file, or null when no file is selected
+     */
     public Path getFilePath() {
         return filePath.get();
     }
 
+    /**
+     * Selects a file and triggers the corresponding diff update.
+     *
+     * @param filePath file whose changes should be displayed, or null for no selected file
+     */
     public void setFilePath(Path filePath) {
         this.filePath.set(filePath);
     }
 
+    /**
+     * Displays supplied diff text, superseding any pending diff request.
+     *
+     * @param displayTitle replacement title; null or blank retains the existing title
+     * @param diffText diff text to display; null indicates failure and blank text indicates no changes
+     */
     public void setExternalDiff(String displayTitle, String diffText) {
         int requestId = generation.incrementAndGet();
         if (displayTitle != null && !displayTitle.isBlank()) {
@@ -111,10 +157,20 @@ public class GitDiffPane extends RRBorderPane {
         applyDiffResult(requestId, result);
     }
 
+    /**
+     * Exposes the title associated with the displayed diff.
+     *
+     * @return mutable diff-title property
+     */
     public StringProperty titleProperty() {
         return title;
     }
 
+    /**
+     * Returns the current diff title.
+     *
+     * @return display title
+     */
     public String getTitle() {
         return title.get();
     }
@@ -142,11 +198,10 @@ public class GitDiffPane extends RRBorderPane {
             return DiffResult.placeholder(PLACEHOLDER_FAILED_KEY);
         }
 
-        if (diffTextOpt.isEmpty()) {
+        if (diffTextOpt.isEmpty())
             return DiffResult.placeholder(gitManager.getGitRepository() == null
                 ? PLACEHOLDER_NO_REPO_KEY
                 : PLACEHOLDER_FAILED_KEY);
-        }
 
         String diffText = diffTextOpt.orElse("");
         if (diffText.isBlank())
@@ -189,7 +244,7 @@ public class GitDiffPane extends RRBorderPane {
         diffArea.setStyleSpans(0, spans);
     }
 
-    private static StyleSpans<Collection<String>> buildStyles(String diffText, List<RenderLine> lines) {
+    private StyleSpans<Collection<String>> buildStyles(String diffText, List<RenderLine> lines) {
         StyleSpansBuilder<Collection<String>> builder = new StyleSpansBuilder<>();
         int lineCount = lines.size();
         for (int i = 0; i < lineCount; i++) {
@@ -201,7 +256,11 @@ public class GitDiffPane extends RRBorderPane {
         return builder.create();
     }
 
-    private static void appendLineStyles(StyleSpansBuilder<Collection<String>> builder, RenderLine line, boolean hasNewline) {
+    private void appendLineStyles(
+        StyleSpansBuilder<Collection<String>> builder,
+        RenderLine line,
+        boolean hasNewline
+    ) {
         String text = line.text();
         if (text.isEmpty()) {
             builder.add(styleForKind(line.kind()), hasNewline ? 1 : 0);
@@ -259,15 +318,14 @@ public class GitDiffPane extends RRBorderPane {
         };
     }
 
-    private static StyleSpans<Collection<String>> computeSyntaxHighlight(String languageId, String content) {
+    private StyleSpans<Collection<String>> computeSyntaxHighlight(String languageId, String content) {
         if (languageId == null || content == null || content.isEmpty())
             return null;
 
-        return switch (languageId) {
-            case "java" -> TreeSitterJavaSyntaxHighlighting.computeHighlighting(content);
-            case "json" -> JsonSyntaxHighlighting.computeHighlighting(content);
-            default -> null;
-        };
+        return LanguageSupportRegistry.get(languageId)
+            .flatMap(support -> LanguageSupportRegistry.runtime().session(project, support.id(), "")
+                .capability(LanguageCapabilities.HIGHLIGHTING))
+            .map(provider -> provider.compute(content)).orElse(null);
     }
 
     private DiffResult renderDiff(String diffText) {
@@ -300,8 +358,10 @@ public class GitDiffPane extends RRBorderPane {
                         case ADDITION -> LineKind.ADDITION;
                         case DELETION -> LineKind.DELETION;
                     };
+
                     String text = prefixForKind(kind) + hunkLine.content();
-                    lines.add(new RenderLine(text, kind, hunkLine.oldLineNumber(), hunkLine.newLineNumber(), languageId));
+                    lines.add(
+                        new RenderLine(text, kind, hunkLine.oldLineNumber(), hunkLine.newLineNumber(), languageId));
                 }
             }
 
@@ -340,7 +400,8 @@ public class GitDiffPane extends RRBorderPane {
     }
 
     private static String formatHunkHeader(DiffHunk hunk) {
-        String header = "@@ -%d,%d +%d,%d @@".formatted(hunk.oldStart(), hunk.oldCount(), hunk.newStart(), hunk.newCount());
+        String header = "@@ -%d,%d +%d,%d @@".formatted(hunk.oldStart(), hunk.oldCount(), hunk.newStart(),
+            hunk.newCount());
         if (hunk.sectionHeader() != null && !hunk.sectionHeader().isBlank()) {
             header = header + " " + hunk.sectionHeader();
         }
@@ -362,14 +423,7 @@ public class GitDiffPane extends RRBorderPane {
         if (path == null)
             return null;
 
-        String name = path.getFileName().toString().toLowerCase(Locale.ROOT);
-        if (name.endsWith(".java"))
-            return "java";
-
-        if (name.endsWith(".json"))
-            return "json";
-
-        return null;
+        return LanguageSupportRegistry.find(path).map(support -> support.languageId()).orElse(null);
     }
 
     private void updateGutterMetrics() {
@@ -425,17 +479,22 @@ public class GitDiffPane extends RRBorderPane {
     }
 
     private record DiffResult(String diffText, List<RenderLine> lines, String placeholderText) {
-        static DiffResult content(String diffText, List<RenderLine> lines) {
+        private static DiffResult content(String diffText, List<RenderLine> lines) {
             return new DiffResult(diffText, lines, null);
         }
 
-        static DiffResult placeholder(String placeholder) {
+        private static DiffResult placeholder(String placeholder) {
             return new DiffResult(null, List.of(), placeholder);
         }
     }
 
-    private record RenderLine(String text, LineKind kind, Integer oldLineNumber, Integer newLineNumber,
-                              String languageId) {
+    private record RenderLine(
+        String text,
+        LineKind kind,
+        Integer oldLineNumber,
+        Integer newLineNumber,
+        String languageId
+    ) {
     }
 
     private static String resolveTitle(Path path) {
@@ -460,7 +519,7 @@ public class GitDiffPane extends RRBorderPane {
             this.codeLine = codeLine;
         }
 
-        boolean isCodeLine() {
+        private boolean isCodeLine() {
             return codeLine;
         }
     }

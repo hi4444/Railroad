@@ -1,13 +1,18 @@
 package dev.railroadide.railroad.ide.ui.git.remote;
 
-import dev.railroadide.railroad.utility.DesktopUtils;
 import dev.railroadide.railroad.Railroad;
+import dev.railroadide.railroad.Services;
+import dev.railroadide.railroad.command.CommandButtons;
+import dev.railroadide.railroad.command.CommandContext;
+import dev.railroadide.railroad.command.GitCommands;
 import dev.railroadide.railroad.ui.RRButton;
 import dev.railroadide.railroad.ui.RRHBox;
 import dev.railroadide.railroad.ui.RRTextField;
 import dev.railroadide.railroad.ui.RRVBox;
+import dev.railroadide.railroad.ui.id.UIIds;
 import dev.railroadide.railroad.ui.localized.LocalizedText;
 import dev.railroadide.railroad.ui.styling.ButtonVariant;
+import dev.railroadide.railroad.utility.DesktopUtils;
 import dev.railroadide.railroad.vcs.git.GitManager;
 import dev.railroadide.railroad.vcs.git.remote.GitRemote;
 import dev.railroadide.railroad.vcs.git.remote.GitUpstream;
@@ -20,6 +25,9 @@ import org.kordamp.ikonli.fontawesome6.FontAwesomeSolid;
 import java.util.List;
 import java.util.Objects;
 
+/**
+ * Provides remote configuration, fetching, pruning, and browser actions.
+ */
 public class GitRemoteActionsPane extends RRVBox {
     private final GitManager gitManager;
 
@@ -31,7 +39,13 @@ public class GitRemoteActionsPane extends RRVBox {
 
     private GitRemote selectedRemote;
 
+    /**
+     * Creates remote management actions for a repository.
+     *
+     * @param gitManager repository service supplying state and Git operations
+     */
     public GitRemoteActionsPane(GitManager gitManager) {
+        Services.UI_MANAGER.assignWhileAttached(UIIds.Git.GIT_REMOTE_ACTIONS, this);
         this.gitManager = gitManager;
 
         getStyleClass().add("git-remote-actions-pane");
@@ -46,63 +60,49 @@ public class GitRemoteActionsPane extends RRVBox {
         removeRemoteButton.setVariant(ButtonVariant.DANGER);
         fetchButton = new RRButton("railroad.git.remotes.actions.button.fetch", FontAwesomeSolid.DOWNLOAD);
         pruneButton = new RRButton("railroad.git.remotes.actions.button.prune", FontAwesomeSolid.BROOM);
-        openInBrowserButton = new RRButton("railroad.git.remotes.actions.button.open_in_browser", FontAwesomeSolid.GLOBE);
+        openInBrowserButton = new RRButton("railroad.git.remotes.actions.button.open_in_browser",
+            FontAwesomeSolid.GLOBE);
 
         var primaryActionsBox = new RRHBox(fetchAllButton, pruneAllButton, addRemoteButton);
         primaryActionsBox.getStyleClass().add("git-remotes-actions-primary-actions");
         primaryActionsBox.setAlignment(Pos.CENTER);
 
-        var secondaryActionsBox = new RRHBox(editRemoteButton, removeRemoteButton, fetchButton, pruneButton, openInBrowserButton);
+        var secondaryActionsBox = new RRHBox(editRemoteButton, removeRemoteButton, fetchButton, pruneButton,
+            openInBrowserButton);
         secondaryActionsBox.getStyleClass().add("git-remotes-actions-secondary-actions");
         secondaryActionsBox.setAlignment(Pos.CENTER);
 
         getChildren().addAll(primaryActionsBox, secondaryActionsBox);
         setAlignment(Pos.TOP_CENTER);
 
-        fetchAllButton.setOnAction(event -> gitManager.fetchAllRemotes());
-        pruneAllButton.setOnAction(event -> gitManager.pruneAllRemotes());
-        addRemoteButton.setOnAction(event -> openAddRemoteDialog());
+        CommandButtons.bind(fetchAllButton, GitCommands.FETCH_ALL,
+            () -> CommandContext.withArgument(null, this, gitManager));
+        CommandButtons.bind(pruneAllButton, GitCommands.PRUNE_ALL,
+            () -> CommandContext.withArgument(null, this, gitManager));
+        CommandButtons.bind(addRemoteButton, GitCommands.REMOTE_ADD,
+            () -> CommandContext.withArgument(null, this, this));
 
-        editRemoteButton.setOnAction(event -> {
-            GitRemote remote = resolveRemoteForAction();
-            if (remote != null) {
-                openEditRemoteDialog(remote);
-            }
-        });
+        CommandButtons.bind(editRemoteButton, GitCommands.REMOTE_EDIT,
+            () -> CommandContext.withArgument(null, this, this));
 
-        removeRemoteButton.setOnAction(event -> {
-            GitRemote remote = resolveRemoteForAction();
-            if (remote != null) {
-                openRemoveRemoteDialog(remote);
-            }
-        });
+        CommandButtons.bind(removeRemoteButton, GitCommands.REMOTE_REMOVE,
+            () -> CommandContext.withArgument(null, this, this));
 
-        fetchButton.setOnAction(event -> gitManager.fetch());
-        pruneButton.setOnAction(event -> gitManager.gc());
-        openInBrowserButton.setOnAction(event -> {
-            GitRemote remote = resolveRemoteForAction();
-            if (remote == null)
-                return;
-
-            String url = gitManager.getRemoteUrls(remote).stream()
-                .filter(Objects::nonNull)
-                .map(String::trim)
-                .filter(urlCandidate -> !urlCandidate.isBlank())
-                .filter(urlCandidate -> urlCandidate.startsWith("http://") || urlCandidate.startsWith("https://"))
-                .findFirst()
-                .orElse(null);
-            if (url != null) {
-                try {
-                    DesktopUtils.openUrl(url);
-                } catch (Exception exception) {
-                    Railroad.LOGGER.error("Failed to open remote URL in browser: {}", url, exception);
-                }
-            }
-        });
+        CommandButtons.bind(fetchButton, GitCommands.FETCH,
+            () -> CommandContext.withArgument(null, this, gitManager));
+        CommandButtons.bind(pruneButton, GitCommands.GC,
+            () -> CommandContext.withArgument(null, this, gitManager));
+        CommandButtons.bind(openInBrowserButton, GitCommands.REMOTE_OPEN_BROWSER,
+            () -> CommandContext.withArgument(null, this, this));
 
         updateActions(resolveDefaultRemote());
     }
 
+    /**
+     * Selects the action target and enables remote-specific buttons only when a remote is present.
+     *
+     * @param remote selected remote, or null to disable remote-specific actions
+     */
     public void updateActions(GitRemote remote) {
         selectedRemote = remote;
         boolean hasRemote = remote != null;
@@ -114,7 +114,10 @@ public class GitRemoteActionsPane extends RRVBox {
         openInBrowserButton.setDisable(!hasRemote);
     }
 
-    private void openAddRemoteDialog() {
+    /**
+     * Opens the existing remote creation dialog.
+     */
+    public void openAddRemoteDialog() {
         var content = new RRVBox();
         content.getStyleClass().add("git-remote-add-dialog-content");
 
@@ -130,7 +133,8 @@ public class GitRemoteActionsPane extends RRVBox {
         var errorText = new LocalizedText("");
         errorText.getStyleClass().add("git-remote-actions-dialog-error-text");
 
-        content.getChildren().addAll(nameLabel, nameField, fetchUrlLabel, fetchUrlField, pushUrlLabel, pushUrlField, errorText);
+        content.getChildren().addAll(nameLabel, nameField, fetchUrlLabel, fetchUrlField, pushUrlLabel, pushUrlField,
+            errorText);
 
         DialogBuilder dialogBuilder = DialogBuilder.create()
             .title("railroad.git.remotes.actions.add_dialog.subtitle")
@@ -153,18 +157,20 @@ public class GitRemoteActionsPane extends RRVBox {
         if (confirmButton == null)
             return;
 
-        Runnable validator = () -> validateAddRemoteInput(nameField, fetchUrlField, pushUrlField, errorText, confirmButton);
+        Runnable validator = () -> validateAddRemoteInput(nameField, fetchUrlField, pushUrlField, errorText,
+            confirmButton);
         validator.run();
-        nameField.textProperty().addListener((obs, oldText, newText) -> validator.run());
-        fetchUrlField.textProperty().addListener((obs, oldText, newText) -> validator.run());
-        pushUrlField.textProperty().addListener((obs, oldText, newText) -> validator.run());
+        nameField.textProperty().addListener((_, _, _) -> validator.run());
+        fetchUrlField.textProperty().addListener((_, _, _) -> validator.run());
+        pushUrlField.textProperty().addListener((_, _, _) -> validator.run());
     }
 
     private void openEditRemoteDialog(GitRemote remote) {
         var content = new RRVBox();
         content.getStyleClass().add("git-remote-edit-dialog-content");
 
-        var currentRemoteText = new LocalizedText("railroad.git.remotes.actions.edit_dialog.current_remote", remote.name());
+        var currentRemoteText = new LocalizedText("railroad.git.remotes.actions.edit_dialog.current_remote",
+            remote.name());
 
         var nameLabel = new LocalizedText("railroad.git.remotes.actions.edit_dialog.name.label");
         var nameField = new RRTextField("railroad.git.remotes.actions.edit_dialog.name.placeholder");
@@ -181,7 +187,8 @@ public class GitRemoteActionsPane extends RRVBox {
         var errorText = new LocalizedText("");
         errorText.getStyleClass().add("git-remote-actions-dialog-error-text");
 
-        content.getChildren().addAll(currentRemoteText, nameLabel, nameField, fetchUrlLabel, fetchUrlField, pushUrlLabel, pushUrlField, errorText);
+        content.getChildren().addAll(currentRemoteText, nameLabel, nameField, fetchUrlLabel, fetchUrlField,
+            pushUrlLabel, pushUrlField, errorText);
 
         DialogBuilder dialogBuilder = DialogBuilder.create()
             .title("railroad.git.remotes.actions.edit_dialog.subtitle")
@@ -204,11 +211,12 @@ public class GitRemoteActionsPane extends RRVBox {
         if (confirmButton == null)
             return;
 
-        Runnable validator = () -> validateEditRemoteInput(remote.name(), nameField, fetchUrlField, pushUrlField, errorText, confirmButton);
+        Runnable validator = () -> validateEditRemoteInput(remote.name(), nameField, fetchUrlField, pushUrlField,
+            errorText, confirmButton);
         validator.run();
-        nameField.textProperty().addListener((obs, oldText, newText) -> validator.run());
-        fetchUrlField.textProperty().addListener((obs, oldText, newText) -> validator.run());
-        pushUrlField.textProperty().addListener((obs, oldText, newText) -> validator.run());
+        nameField.textProperty().addListener((_, _, _) -> validator.run());
+        fetchUrlField.textProperty().addListener((_, _, _) -> validator.run());
+        pushUrlField.textProperty().addListener((_, _, _) -> validator.run());
     }
 
     private void openRemoveRemoteDialog(GitRemote remote) {
@@ -235,15 +243,15 @@ public class GitRemoteActionsPane extends RRVBox {
             .buttons(cancelButton, confirmButton);
         Stage dialog = WindowBuilder.createDialog("railroad.git.remotes.actions.remove_dialog.title", dialogBuilder);
 
-        cancelButton.setOnAction($ -> dialog.close());
-        confirmButton.setOnAction($ -> {
+        cancelButton.setOnAction(_ -> dialog.close());
+        confirmButton.setOnAction(_ -> {
             if (remote.name().equals(confirmationField.getText())) {
                 gitManager.removeRemote(remote.name());
                 dialog.close();
             }
         });
 
-        confirmationField.textProperty().addListener((obs, oldText, newText) -> {
+        confirmationField.textProperty().addListener((_, _, newText) -> {
             boolean matches = remote.name().equals(newText);
             confirmButton.setDisable(!matches);
 
@@ -260,7 +268,8 @@ public class GitRemoteActionsPane extends RRVBox {
     }
 
     private boolean isEditRemoteInputValid(String currentName, String newName, String fetchUrl, String pushUrl) {
-        return !newName.isBlank() && !fetchUrl.isBlank() && !pushUrl.isBlank() && isRemoteNameAvailable(newName, currentName);
+        return !newName.isBlank() && !fetchUrl.isBlank() && !pushUrl.isBlank()
+            && isRemoteNameAvailable(newName, currentName);
     }
 
     private void validateAddRemoteInput(
@@ -382,5 +391,58 @@ public class GitRemoteActionsPane extends RRVBox {
         }
 
         return resolveDefaultRemote();
+    }
+
+    /**
+     * Runs the existing edit action for the selected remote.
+     */
+    public void editSelectedRemote() {
+        GitRemote remote = resolveRemoteForAction();
+        if (remote != null) {
+            openEditRemoteDialog(remote);
+        }
+    }
+
+    /**
+     * Runs the existing remove action for the selected remote.
+     */
+    public void removeSelectedRemote() {
+        GitRemote remote = resolveRemoteForAction();
+        if (remote != null) {
+            openRemoveRemoteDialog(remote);
+        }
+    }
+
+    /**
+     * Runs the existing open browser action for the selected remote.
+     */
+    public void openSelectedRemoteInBrowser() {
+        GitRemote remote = resolveRemoteForAction();
+        if (remote == null)
+            return;
+
+        String url = gitManager.getRemoteUrls(remote).stream()
+            .filter(Objects::nonNull)
+            .map(String::trim)
+            .filter(urlCandidate -> !urlCandidate.isBlank())
+            .filter(urlCandidate -> urlCandidate.startsWith("http://") || urlCandidate.startsWith("https://"))
+            .findFirst()
+            .orElse(null);
+        if (url != null) {
+            try {
+                DesktopUtils.openUrl(url);
+            } catch (Exception exception) {
+                Railroad.LOGGER.error("Failed to open remote URL in browser: {}", url, exception);
+            }
+        }
+    }
+
+    /**
+     * Checks whether a remote can be resolved for an action.
+     *
+     * @return whether a remote is available
+     */
+    public boolean hasSelectedRemote() {
+        return resolveRemoteForAction() != null;
     }
 }

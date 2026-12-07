@@ -1,8 +1,11 @@
 package dev.railroadide.railroad.plugin.spi.inspection;
 
+import dev.railroadide.railroad.ide.sst.java.api.JavaSymbolKind;
+import dev.railroadide.railroad.ide.sst.document.api.DocumentUri;
 import dev.railroadide.railroad.ide.sst.impl.java.JavaSemanticAnalyzer;
 import dev.railroadide.railroad.ide.sst.impl.java.JavaSyntaxKinds;
 import dev.railroadide.railroad.ide.sst.impl.java.JavaTokenType;
+import dev.railroadide.railroad.ide.sst.project.JavaProjectSemanticIndex;
 import dev.railroadide.railroad.ide.sst.semantic.api.Symbol;
 import dev.railroadide.railroad.ide.sst.semantic.api.SymbolKind;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxNode;
@@ -12,57 +15,105 @@ import org.junit.jupiter.api.Test;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.lang.reflect.Modifier;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class JavaRuleContextTest {
+public class JavaRuleContextTest {
 
     @Test
-    void exposesImportAndStaticResolutionHelpers() {
+    public void exposesPhysicalLocationFromPathAndUriConstructors() {
+        Path path = Path.of("sources", "Example.java");
+        DocumentUri uri = DocumentUri.fromPath(path);
+        String source = "class Example {}";
+        var model = JavaSemanticAnalyzer.analyzeFacts(source);
+        var index = JavaProjectSemanticIndex.empty();
+
+        for (JavaRuleContext context : List.of(
+            new JavaRuleContext(path, source, model),
+            new JavaRuleContext(path, source, model, index),
+            new JavaRuleContext(uri, source, model),
+            new JavaRuleContext(uri, source, model, index))) {
+            assertEquals(uri, context.documentUri());
+            assertEquals(path.toAbsolutePath().normalize(), context.physicalPath().orElseThrow());
+            assertEquals(context.physicalPath().orElseThrow(), context.filePath());
+            assertEquals(source, context.documentText());
+            assertSame(model, context.semanticModel());
+        }
+    }
+
+    @Test
+    public void exposesVirtualLocationAndRejectsPhysicalPathAccess() {
+        String source = "class Example {}";
+        var model = JavaSemanticAnalyzer.analyzeFacts(source);
+        var index = JavaProjectSemanticIndex.empty();
+
+        for (DocumentUri uri : List.of(
+            DocumentUri.virtual("generated", "/demo/Example.java"),
+            DocumentUri.parse("jar:file:///libs/example.jar!/demo/Example.java"))) {
+            for (JavaRuleContext context : List.of(
+                new JavaRuleContext(uri, source, model),
+                new JavaRuleContext(uri, source, model, index))) {
+                assertEquals(uri, context.documentUri());
+                assertTrue(context.physicalPath().isEmpty());
+                assertEquals(source, context.documentText());
+                assertSame(model, context.semanticModel());
+
+                IllegalStateException exception = assertThrows(IllegalStateException.class, context::filePath);
+                assertTrue(exception.getMessage().contains("no physical filesystem path"));
+                assertTrue(exception.getMessage().contains(uri.toString()));
+                assertTrue(exception.getMessage().contains("physicalPath()"));
+            }
+        }
+    }
+
+    @Test
+    public void exposesImportAndStaticResolutionHelpers() {
         String source = """
-                import java.util.List;
-                import static java.lang.Math.max;
+            import java.util.List;
+            import static java.lang.Math.max;
 
-                class Example {
-                    List<String> values;
+            class Example {
+                List<String> values;
 
-                    int run() {
-                        return max(1, 2);
-                    }
+                int run() {
+                    return max(1, 2);
                 }
-                """;
+            }
+            """;
 
         JavaRuleContext context = contextFor(source);
         List<SyntaxNode> invocations = context.nodesOfKind("JAVA_METHOD_INVOCATION_EXPRESSION");
         SyntaxNode maxInvocation = invocations.stream()
-                .filter(node -> syntaxText(node).contains("max(1, 2)"))
-                .findFirst()
-                .orElse(null);
+            .filter(node -> syntaxText(node).contains("max(1, 2)"))
+            .findFirst()
+            .orElse(null);
 
         assertNotNull(maxInvocation);
         assertEquals(2, context.importEntries().size());
         assertTrue(context.isResolvableType("java.util.List"));
         assertTrue(context.hasResolvableStaticMember("java.lang.Math", "max"));
-        assertEquals(SymbolKind.METHOD, context.resolveStaticImportedMethods("max", maxInvocation, 2).getFirst().kind());
+        assertEquals(JavaSymbolKind.METHOD,
+            context.resolveStaticImportedMethods("max", maxInvocation, 2).getFirst().kind());
     }
 
     @Test
-    void exposesTypeAndTraversalHelpers() {
+    public void exposesTypeAndTraversalHelpers() {
         String source = """
-                class Example {
-                    void run() {
-                        int value = 1;
-                        boolean bad = value;
-                    }
+            class Example {
+                void run() {
+                    int value = 1;
+                    boolean bad = value;
                 }
-                """;
+            }
+            """;
 
         JavaRuleContext context = contextFor(source);
         List<SyntaxNode> variableDeclarators = context.nodesOfKind("JAVA_VARIABLE_DECLARATOR");
         SyntaxNode badDeclarator = variableDeclarators.stream()
-                .filter(node -> syntaxText(node).contains("bad = value"))
-                .findFirst()
-                .orElse(null);
+            .filter(node -> syntaxText(node).contains("bad = value"))
+            .findFirst()
+            .orElse(null);
         SyntaxNode initializer = badDeclarator == null ? null : context.firstDirectExpressionChild(badDeclarator);
 
         assertNotNull(badDeclarator);
@@ -70,9 +121,8 @@ class JavaRuleContextTest {
         assertEquals("boolean", context.declaredTypeOfVariable(badDeclarator).displayName());
         assertEquals("int", context.inferredType(initializer).orElseThrow().displayName());
         assertFalse(context.isAssignable(
-                context.declaredTypeOfVariable(badDeclarator),
-                context.inferredType(initializer).orElseThrow()
-        ));
+            context.declaredTypeOfVariable(badDeclarator),
+            context.inferredType(initializer).orElseThrow()));
 
         List<String> kindIds = new ArrayList<>();
         context.traverse(node -> kindIds.add(node.kind().id()));
@@ -81,22 +131,22 @@ class JavaRuleContextTest {
     }
 
     @Test
-    void exposesAccessibilityHelpers() {
+    public void exposesAccessibilityHelpers() {
         String source = """
-                class Secret {
-                    private int value;
+            class Secret {
+                private int value;
 
-                    private void ping() {
-                    }
+                private void ping() {
                 }
+            }
 
-                class Other {
-                    void run(Secret secret) {
-                        secret.value = 1;
-                        secret.ping();
-                    }
+            class Other {
+                void run(Secret secret) {
+                    secret.value = 1;
+                    secret.ping();
                 }
-                """;
+            }
+            """;
 
         JavaRuleContext context = contextFor(source);
         SyntaxNode fieldAccess = context.nodesOfKind("JAVA_FIELD_ACCESS_EXPRESSION").getFirst();
@@ -106,26 +156,26 @@ class JavaRuleContextTest {
 
         assertEquals("", context.currentPackageName());
         assertEquals("Secret", context.ownerQualifiedName(field).orElseThrow());
-        assertTrue(java.lang.reflect.Modifier.isPrivate(context.symbolModifiers(field)));
+        assertTrue(Modifier.isPrivate(context.symbolModifiers(field)));
         assertFalse(context.isSymbolAccessible(field, fieldAccess));
         assertFalse(context.isSymbolAccessible(method, invocation));
     }
 
     @Test
-    void exposesHierarchyAndMethodHelpers() {
+    public void exposesHierarchyAndMethodHelpers() {
         String source = """
-                interface Worker {
-                    void run();
-                }
+            interface Worker {
+                void run();
+            }
 
-                abstract class Base implements Worker {
-                }
+            abstract class Base implements Worker {
+            }
 
-                class Child extends Base {
-                    public void run() {
-                    }
+            class Child extends Base {
+                public void run() {
                 }
-                """;
+            }
+            """;
 
         JavaRuleContext context = contextFor(source);
 
@@ -139,16 +189,16 @@ class JavaRuleContextTest {
     }
 
     @Test
-    void exposesFieldHelpers() {
+    public void exposesFieldHelpers() {
         String source = """
-                class Base {
-                    protected Number baseValue;
-                }
+            class Base {
+                protected Number baseValue;
+            }
 
-                class Child extends Base {
-                    private String name;
-                }
-                """;
+            class Child extends Base {
+                private String name;
+            }
+            """;
 
         JavaRuleContext context = contextFor(source);
 
@@ -161,12 +211,12 @@ class JavaRuleContextTest {
     }
 
     @Test
-    void exposesDirectModifierHelpers() {
+    public void exposesDirectModifierHelpers() {
         String source = """
-                public public abstract class Example {
-                    private static final int VALUE = 1;
-                }
-                """;
+            public public abstract class Example {
+                private static final int VALUE = 1;
+            }
+            """;
 
         JavaRuleContext context = contextFor(source);
         SyntaxNode typeDeclaration = context.nodesOfKind("JAVA_CLASS_DECLARATION").getFirst();
@@ -180,18 +230,18 @@ class JavaRuleContextTest {
     }
 
     @Test
-    void exposesExceptionHelpers() {
+    public void exposesExceptionHelpers() {
         String source = """
-                class Example {
-                    void run() throws java.io.IOException {
-                        try (java.io.FileInputStream in = new java.io.FileInputStream("x")) {
-                            Thread.sleep(1L);
-                        } catch (java.lang.InterruptedException | java.io.IOException exception) {
-                            throw new java.io.IOException();
-                        }
+            class Example {
+                void run() throws java.io.IOException {
+                    try (java.io.FileInputStream in = new java.io.FileInputStream("x")) {
+                        Thread.sleep(1L);
+                    } catch (java.lang.InterruptedException | java.io.IOException exception) {
+                        throw new java.io.IOException();
                     }
                 }
-                """;
+            }
+            """;
 
         JavaRuleContext context = contextFor(source);
         SyntaxNode method = context.nodesOfKind("JAVA_METHOD_DECLARATION").getFirst();
@@ -202,9 +252,8 @@ class JavaRuleContextTest {
 
         assertEquals(List.of("java.io.IOException"), context.declaredThrownTypeNames(method));
         assertEquals(
-                List.of("java.lang.InterruptedException", "java.io.IOException"),
-                context.catchParameterTypeNames(catchClause)
-        );
+            List.of("java.lang.InterruptedException", "java.io.IOException"),
+            context.catchParameterTypeNames(catchClause));
         assertTrue(context.thrownTypeNames(resolved).contains("java.lang.InterruptedException"));
         assertTrue(context.isCheckedExceptionType("java.io.IOException"));
         assertFalse(context.isCheckedExceptionType("java.lang.RuntimeException"));
@@ -213,34 +262,34 @@ class JavaRuleContextTest {
     }
 
     @Test
-    void exposesInvocationHelpers() {
+    public void exposesInvocationHelpers() {
         String source = """
-                class Example {
-                    void run(java.util.Optional<String> opt) {
-                        opt.isPresent();
-                        opt.get();
-                        ping(1);
-                    }
-
-                    void ping(int value) {
-                    }
+            class Example {
+                void run(java.util.Optional<String> opt) {
+                    opt.isPresent();
+                    opt.get();
+                    ping(1);
                 }
-                """;
+
+                void ping(int value) {
+                }
+            }
+            """;
 
         JavaRuleContext context = contextFor(source);
         List<SyntaxNode> invocations = context.nodesOfKind("JAVA_METHOD_INVOCATION_EXPRESSION");
         SyntaxNode isPresentInvocation = invocations.stream()
-                .filter(node -> syntaxText(node).contains("opt.isPresent()"))
-                .findFirst()
-                .orElse(null);
+            .filter(node -> syntaxText(node).contains("opt.isPresent()"))
+            .findFirst()
+            .orElse(null);
         SyntaxNode getInvocation = invocations.stream()
-                .filter(node -> syntaxText(node).contains("opt.get()"))
-                .findFirst()
-                .orElse(null);
+            .filter(node -> syntaxText(node).contains("opt.get()"))
+            .findFirst()
+            .orElse(null);
         SyntaxNode pingInvocation = invocations.stream()
-                .filter(node -> syntaxText(node).contains("ping(1)"))
-                .findFirst()
-                .orElse(null);
+            .filter(node -> syntaxText(node).contains("ping(1)"))
+            .findFirst()
+            .orElse(null);
 
         assertNotNull(isPresentInvocation);
         assertNotNull(getInvocation);
@@ -257,25 +306,25 @@ class JavaRuleContextTest {
     }
 
     @Test
-    void exposesConditionAndOperatorHelpers() {
+    public void exposesConditionAndOperatorHelpers() {
         String source = """
-                class Example {
-                    void run(boolean flag) {
-                        if (flag && true) {
-                        } else {
-                        }
+            class Example {
+                void run(boolean flag) {
+                    if (flag && true) {
+                    } else {
+                    }
 
-                        while (flag) {
-                        }
+                    while (flag) {
+                    }
 
-                        do {
-                        } while (flag);
+                    do {
+                    } while (flag);
 
-                        for (; flag; ) {
-                        }
+                    for (; flag; ) {
                     }
                 }
-                """;
+            }
+            """;
 
         JavaRuleContext context = contextFor(source);
         SyntaxNode ifStatement = context.nodesOfKind("JAVA_IF_STATEMENT").getFirst();
@@ -299,14 +348,14 @@ class JavaRuleContextTest {
     }
 
     @Test
-    void exposesOptionalGetInvocationTypingHelpers() {
+    public void exposesOptionalGetInvocationTypingHelpers() {
         String source = """
-                class Example {
-                    String run(java.util.Optional<String> opt) {
-                        return opt.get();
-                    }
+            class Example {
+                String run(java.util.Optional<String> opt) {
+                    return opt.get();
                 }
-                """;
+            }
+            """;
 
         JavaRuleContext context = contextFor(source);
         SyntaxNode invocation = context.nodesOfKind("JAVA_METHOD_INVOCATION_EXPRESSION").getFirst();
@@ -326,19 +375,20 @@ class JavaRuleContextTest {
 
     private static JavaRuleContext contextFor(String source) {
         return new JavaRuleContext(
-                Path.of("Example.java"),
-                source,
-                JavaSemanticAnalyzer.analyzeFacts(source)
-        );
+            Path.of("Example.java"),
+            source,
+            JavaSemanticAnalyzer.analyzeFacts(source));
     }
 
     private static String syntaxText(SyntaxNode node) {
         if (node instanceof SyntaxToken token)
             return token.text();
 
-        StringBuilder builder = new StringBuilder();
-        for (SyntaxNode child : node.children())
+        var builder = new StringBuilder();
+        for (SyntaxNode child : node.children()) {
             builder.append(syntaxText(child));
+        }
+
         return builder.toString();
     }
 }

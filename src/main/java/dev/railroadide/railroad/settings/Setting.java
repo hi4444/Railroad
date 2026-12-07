@@ -127,6 +127,7 @@ public class Setting<T> {
     /**
      * Constructs a new Setting builder.
      *
+     * @param <T> type of the setting's value
      * @return A new Builder instance for creating a Setting.
      */
     public static <T> Builder<T> builder() {
@@ -137,6 +138,7 @@ public class Setting<T> {
      * Constructs a new Setting builder with the specified type.
      *
      * @param type The class type of the setting's value.
+     * @param <T> type of the setting's value
      * @return A new Builder instance for creating a Setting with the specified type.
      */
     public static <T> Builder<T> builder(Class<T> type) {
@@ -147,7 +149,8 @@ public class Setting<T> {
      * Constructs a new Setting builder with the specified type and ID.
      *
      * @param type The class type of the setting's value.
-     * @param id   The unique identifier for the setting.
+     * @param id The unique identifier for the setting.
+     * @param <T> type of the setting's value
      * @return A new Builder instance for creating a Setting with the specified type and ID.
      */
     public static <T> Builder<T> builder(Class<T> type, String id) {
@@ -158,6 +161,8 @@ public class Setting<T> {
      * Constructs a new Setting builder with the specified TypeToken.
      *
      * @param typeToken The TypeToken representing the type of the setting's value.
+     * @param id The unique identifier for the setting.
+     * @param <T> type of the setting's value
      * @return A new Builder instance for creating a Setting with the specified TypeToken.
      */
     @SuppressWarnings("unchecked")
@@ -168,15 +173,33 @@ public class Setting<T> {
     /**
      * Constructs a new Setting instance.
      *
-     * @param id           Unique identifier for the setting.
-     * @param treePath     The tree path for the setting.
-     * @param codec        The codec used for serialization/deserialization.
-     * @param type         The type of the setting's value.
-     * @param canBeNull    Indicates if the setting's value can be null.
+     * @param id Unique identifier for the setting.
+     * @param treePath The tree path for the setting.
+     * @param codec The codec used for serialization/deserialization.
+     * @param type The type of the setting's value.
+     * @param canBeNull Indicates if the setting's value can be null.
      * @param defaultValue The default value for the setting, can be null if allowed.
+     * @param category category used to organize the setting in the UI
+     * @param title localized title key or explicit title, when present
+     * @param description localized description key or explicit description, when present
+     * @param hasTitle whether the setting displays a title
+     * @param hasDescription whether the setting displays a description
+     * @param persisted whether the setting is written to persistent settings storage
      */
-    public Setting(String id, String treePath, SettingCodec<T, ?> codec, Class<T> type, boolean canBeNull, @Nullable T defaultValue, SettingCategory category,
-                   @Nullable String title, @Nullable String description, boolean hasTitle, boolean hasDescription, boolean persisted) {
+    public Setting(
+        String id,
+        String treePath,
+        SettingCodec<T, ?> codec,
+        Class<T> type,
+        boolean canBeNull,
+        @Nullable T defaultValue,
+        SettingCategory category,
+        @Nullable String title,
+        @Nullable String description,
+        boolean hasTitle,
+        boolean hasDescription,
+        boolean persisted
+    ) {
         this.id = id;
         this.treePath = treePath;
         this.codec = codec;
@@ -208,7 +231,8 @@ public class Setting<T> {
      * Gets the current value of the setting wrapped in an Optional.
      * If the value is null and the setting does not allow nulls, it returns an empty Optional.
      *
-     * @return An Optional containing the current value of the setting, or empty if the value is null and cannot be null.
+     * @return An Optional containing the current value of the setting, or empty if the value is null and cannot be
+     *         null.
      */
     public Optional<T> getOptional() {
         return canBeNull ? Optional.ofNullable(value) : Optional.ofNullable(getOrDefaultValue());
@@ -227,11 +251,13 @@ public class Setting<T> {
     }
 
     /**
-     * Gets the current value of the setting, or throws an IllegalStateException with a custom message if the value is null.
+     * Gets the current value of the setting, or throws an IllegalStateException with a custom message if the value is
+     * null.
      *
      * @param message The message to include in the exception if the value is null.
      * @return The current value of the setting.
-     * @throws IllegalStateException If the value is null and cannot be null, or if the exception supplier throws an exception.
+     * @throws IllegalStateException If the value is null and cannot be null, or if the exception supplier throws an
+     *             exception.
      */
     public T getOrThrow(String message) throws IllegalStateException {
         return getOptional().orElseThrow(() -> new IllegalStateException(message));
@@ -249,8 +275,11 @@ public class Setting<T> {
     }
 
     /**
-     * Gets the current value of the setting.
+     * Sets the current value of the setting and notifies registered listeners.
      * If the value is null and the setting does not allow nulls, it returns the default value.
+     *
+     * @param value new value, which must be non-null when this setting disallows nulls
+     * @throws IllegalArgumentException if {@code value} is null and this setting disallows nulls
      */
     public void setValue(T value) {
         if (value == null && !canBeNull)
@@ -350,6 +379,7 @@ public class Setting<T> {
      * If the node cannot be converted to the expected type, it throws a ClassCastException.
      *
      * @param node The Node to read the value from.
+     * @param <N> type of the UI node
      * @return The value read from the Node, or null if the codec is not set.
      * @throws IllegalStateException If the codec does not support reading from nodes.
      */
@@ -364,7 +394,8 @@ public class Setting<T> {
             setValue(value);
             return value;
         } catch (ClassCastException exception) {
-            throw new IllegalStateException("Codec for setting '" + this.id + "' does not support reading from node", exception);
+            throw new IllegalStateException("Codec for setting '" + this.id + "' does not support reading from node",
+                exception);
         }
     }
 

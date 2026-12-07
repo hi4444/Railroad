@@ -228,7 +228,7 @@ public class JstatCLIBuilder implements CLIBuilder<Process, JstatCLIBuilder> {
      * Sets the sampling interval via {@code <value><unit>}.
      *
      * @param interval interval value
-     * @param unit     time unit
+     * @param unit time unit
      * @return this builder
      */
     public JstatCLIBuilder samplingInterval(long interval, TimeUnit unit) {
@@ -266,8 +266,10 @@ public class JstatCLIBuilder implements CLIBuilder<Process, JstatCLIBuilder> {
         } else {
             if (statOption == null)
                 throw new IllegalStateException("A stat option must be specified when not using a general option.");
+
             if (vmId == null)
                 throw new IllegalStateException("A VM identifier must be specified when using jstat output options.");
+
             if (sampleCount != null && intervalExpression == null)
                 throw new IllegalStateException("A sampling interval must be specified before setting a sample count.");
 
@@ -277,8 +279,9 @@ public class JstatCLIBuilder implements CLIBuilder<Process, JstatCLIBuilder> {
 
             if (intervalExpression != null) {
                 command.add(intervalExpression);
-                if (sampleCount != null)
+                if (sampleCount != null) {
                     command.add(Integer.toString(sampleCount));
+                }
             }
         }
 
@@ -310,7 +313,8 @@ public class JstatCLIBuilder implements CLIBuilder<Process, JstatCLIBuilder> {
         if (this.generalOption != null)
             throw new IllegalStateException("Only one jstat general option can be specified.");
 
-        if (statOption != null || vmId != null || intervalExpression != null || sampleCount != null || !arguments.isEmpty())
+        if (statOption != null || vmId != null || intervalExpression != null || sampleCount != null
+            || !arguments.isEmpty())
             throw new IllegalStateException("General options cannot be combined with other jstat configuration.");
 
         this.generalOption = optionFlag;
@@ -329,18 +333,60 @@ public class JstatCLIBuilder implements CLIBuilder<Process, JstatCLIBuilder> {
         };
     }
 
+    /**
+     * Predefined statistics reports selectable with {@link JstatCLIBuilder#statOption(StatOption)}.
+     */
     public enum StatOption {
+        /**
+         * Reports class loading statistics.
+         */
         CLASS("class"),
+        /**
+         * Reports JIT compiler statistics.
+         */
         COMPILER("compiler"),
+        /**
+         * Reports garbage collection statistics.
+         */
         GC("gc"),
+        /**
+         * Reports generation capacities.
+         */
         GC_CAPACITY("gccapacity"),
+        /**
+         * Reports garbage collection utilization and collection causes.
+         */
         GC_CAUSE("gccause"),
-        GC_NEW("gcnew"),
+        /**
+         * Reports statistics for the young generation.
+         */
+        GC_NEW(
+            "gcnew"),
+        /**
+         * Reports young generation capacities.
+         */
         GC_NEW_CAPACITY("gcnewcapacity"),
+        /**
+         * Reports statistics for the old generation.
+         */
         GC_OLD("gcold"),
-        GC_OLD_CAPACITY("gcoldcapacity"),
-        GC_META_CAPACITY("gcmetacapacity"),
+        /**
+         * Reports old generation capacity.
+         */
+        GC_OLD_CAPACITY(
+            "gcoldcapacity"),
+        /**
+         * Reports metaspace capacity.
+         */
+        GC_META_CAPACITY(
+            "gcmetacapacity"),
+        /**
+         * Reports garbage collection utilization.
+         */
         GC_UTIL("gcutil"),
+        /**
+         * Reports method compilation statistics.
+         */
         PRINT_COMPILATION("printcompilation");
 
         private final String flag;
@@ -349,6 +395,11 @@ public class JstatCLIBuilder implements CLIBuilder<Process, JstatCLIBuilder> {
             this.flag = flag;
         }
 
+        /**
+         * Returns the statistics option with its leading hyphen.
+         *
+         * @return the command-line flag, such as {@code -gc}
+         */
         public String getFlag() {
             return "-" + flag;
         }

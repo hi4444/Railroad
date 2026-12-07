@@ -6,6 +6,7 @@ import dev.railroadide.railroad.ui.RRHBox;
 import dev.railroadide.railroad.ui.RRTextField;
 import javafx.application.Platform;
 import javafx.scene.Scene;
+import javafx.scene.layout.Priority;
 import javafx.scene.paint.Color;
 import lombok.Getter;
 import org.jetbrains.annotations.Nullable;
@@ -20,7 +21,16 @@ import java.util.Objects;
  * A labeled text field with an optional browse button for selecting files.
  */
 @Getter
-public class FormFileChooser extends InformativeLabeledHBox<FormFileChooser.TextFieldWithButton> implements HasSetValue {
+public class FormFileChooser extends InformativeLabeledHBox<FormFileChooser.TextFieldWithButton>
+    implements HasSetValue {
+    /**
+     * Creates a file chooser field.
+     *
+     * @param labelKey the localization key for the field label
+     * @param required whether the field is required
+     * @param defaultPath the initial path, or {@code null} for an empty field
+     * @param includeButton whether to include the file-browse button
+     */
     public FormFileChooser(String labelKey, boolean required, @Nullable String defaultPath, boolean includeButton) {
         super(labelKey, required, createParams(defaultPath, includeButton));
     }
@@ -37,10 +47,10 @@ public class FormFileChooser extends InformativeLabeledHBox<FormFileChooser.Text
 
     @Override
     public TextFieldWithButton createPrimaryComponent(Map<String, Object> params) {
-        var defaultPath = (String) params.get("defaultPath");
-        var includeButton = (boolean) params.get("includeButton");
+        String defaultPath = (String) params.get("defaultPath");
+        boolean includeButton = (boolean) params.get("includeButton");
 
-        RRTextField textField = new RRTextField();
+        var textField = new RRTextField();
         textField.getStyleClass().add("rr-text-field");
         if (defaultPath != null) {
             textField.setText(defaultPath);
@@ -79,12 +89,20 @@ public class FormFileChooser extends InformativeLabeledHBox<FormFileChooser.Text
         private final RRTextField textField;
         private final @Nullable BrowseButton browseButton;
 
+        /**
+         * Creates a container for a file path text field and optional browse button.
+         *
+         * @param textField the text field displaying the selected path
+         * @param browseButton the browse button, or {@code null} when omitted
+         */
         public TextFieldWithButton(RRTextField textField, @Nullable BrowseButton browseButton) {
             super(5);
+            getStyleClass().add("form-file-input");
 
             this.textField = textField;
             this.browseButton = browseButton;
 
+            RRHBox.setHgrow(textField, Priority.ALWAYS);
             getChildren().add(textField);
             if (browseButton != null) {
                 getChildren().add(browseButton);

@@ -112,7 +112,7 @@ public class RmidCLIBuilder implements CLIBuilder<Process, RmidCLIBuilder> {
      *
      * @param policy the execution policy; must not be null or blank
      * @return the current {@link RmidCLIBuilder} instance
-     * @throws NullPointerException     if the policy is null
+     * @throws NullPointerException if the policy is null
      * @throws IllegalArgumentException if the policy is blank
      */
     public RmidCLIBuilder execPolicy(String policy) {
@@ -160,6 +160,7 @@ public class RmidCLIBuilder implements CLIBuilder<Process, RmidCLIBuilder> {
     public RmidCLIBuilder port(int port) {
         if (port <= 0 || port > 65535)
             throw new IllegalArgumentException("Port must be between 1 and 65535");
+
         this.arguments.add("-port");
         this.arguments.add(Integer.toString(port));
         return this;

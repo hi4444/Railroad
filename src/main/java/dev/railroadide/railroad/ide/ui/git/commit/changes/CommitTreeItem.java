@@ -10,16 +10,27 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
+/**
+ * Connects a change item to checkbox selection and supports compact directory chains.
+ */
 public class CommitTreeItem extends RRCheckBoxTreeItem<ChangeItem> {
+    /**
+     * Creates a checkbox tree entry and connects its selection callback.
+     *
+     * @param item change model rendered by the tree entry
+     */
     public CommitTreeItem(ChangeItem item) {
         super(item);
 
         Consumer<Boolean> selectionHandler = item.getSelectionHandler();
         if (selectionHandler != null) {
-            selectedProperty().addListener((observable, oldValue, newValue) -> selectionHandler.accept(newValue));
+            selectedProperty().addListener((_, _, newValue) -> selectionHandler.accept(newValue));
         }
     }
 
+    /**
+     * Recursively merges directory chains with one child into compact path-labelled entries.
+     */
     public void collapseSingleChildDirectories() {
         for (TreeItem<ChangeItem> child : new ArrayList<>(getChildren())) {
             if (child instanceof CommitTreeItem commitChild) {
@@ -38,9 +49,8 @@ public class CommitTreeItem extends RRCheckBoxTreeItem<ChangeItem> {
             if (!(onlyChild instanceof CommitTreeItem commitChild))
                 return;
 
-            if (!(commitChild.getValue() instanceof DirectoryItem(
-                Project project, Path path, List<GitFileChange> changes, String displayTitle
-            )))
+            if (!(commitChild
+                .getValue() instanceof DirectoryItem(Project project, Path path, List<GitFileChange> changes, String displayTitle)))
                 return;
 
             String mergedTitle = parentDir.displayTitle() + "/" + displayTitle;

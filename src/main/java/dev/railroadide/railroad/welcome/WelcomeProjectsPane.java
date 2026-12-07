@@ -2,10 +2,12 @@ package dev.railroadide.railroad.welcome;
 
 import dev.railroadide.railroad.AppResources;
 import dev.railroadide.railroad.Railroad;
+import dev.railroadide.railroad.Services;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.ui.RRListView;
 import dev.railroadide.railroad.ui.RRTextField;
 import dev.railroadide.railroad.ui.RRVBox;
+import dev.railroadide.railroad.ui.id.UIIds;
 import dev.railroadide.railroad.ui.localized.LocalizedLabel;
 import dev.railroadide.railroad.ui.nodes.ProjectListCell;
 import dev.railroadide.railroad.welcome.project.ProjectSort;
@@ -30,19 +32,25 @@ public class WelcomeProjectsPane extends ScrollPane {
     private final RRListView<Project> projectsList = new RRListView<>();
     private ObservableValue<ProjectSort> sortProperty;
 
+    /**
+     * Builds a browser of known projects with opening and removal actions and an empty-state display.
+     * Initially displays all projects, then filters when the supplied search field changes.
+     *
+     * @param searchField field whose text changes supply the alias filter
+     */
     public WelcomeProjectsPane(RRTextField searchField) {
         setFitToWidth(true);
         setFitToHeight(true);
         setHbarPolicy(ScrollBarPolicy.NEVER);
         setVbarPolicy(ScrollBarPolicy.AS_NEEDED);
 
-        searchField.textProperty().addListener(obs -> {
+        searchField.textProperty().addListener(_ -> {
             String filter = searchField.getText();
             filterProjects(filter);
         });
 
         projectsList.getStyleClass().add("welcome-projects-list");
-        projectsList.setCellFactory(param -> new ProjectListCell());
+        projectsList.setCellFactory(_ -> new ProjectListCell());
 
         projectsList.setFocusTraversable(false);
 
@@ -50,23 +58,22 @@ public class WelcomeProjectsPane extends ScrollPane {
             if (event.getClickCount() != 2)
                 return;
 
-            if (isProcessingClick) {
+            if (isProcessingClick)
                 return; // Prevent rapid successive clicks
-            }
 
             isProcessingClick = true;
 
             try {
                 Project project = projectsList.getSelectionModel().getSelectedItem();
                 if (project != null) {
-                    project.open();
+                    project.open(null);
                 }
             } finally {
                 // Reset the flag after a short delay
                 new Thread(() -> {
                     try {
                         Thread.sleep(300);
-                    } catch (InterruptedException ignored) {
+                    } catch (InterruptedException _) {
                         Thread.currentThread().interrupt();
                     } finally {
                         isProcessingClick = false;
@@ -85,7 +92,7 @@ public class WelcomeProjectsPane extends ScrollPane {
                 try {
                     Project project = projectsList.getSelectionModel().getSelectedItem();
                     if (project != null) {
-                        project.open();
+                        project.open(null);
                     }
                 } finally {
                     // Reset the flag after a short delay
@@ -113,19 +120,22 @@ public class WelcomeProjectsPane extends ScrollPane {
         });
 
         this.projectsList.getItems().addAll(Railroad.PROJECT_MANAGER.getProjects());
-        Railroad.PROJECT_MANAGER.getProjects().addListener((ListChangeListener<Project>) c -> {
-            while (c.next()) {
-                if (c.wasAdded()) {
-                    projectsList.getItems().addAll(c.getAddedSubList());
-                } else if (c.wasRemoved()) {
-                    projectsList.getItems().removeAll(c.getRemoved());
+        Railroad.PROJECT_MANAGER.getProjects().addListener((ListChangeListener<Project>) change -> {
+            while (change.next()) {
+                if (change.wasAdded()) {
+                    projectsList.getItems().addAll(change.getAddedSubList());
+                } else if (change.wasRemoved()) {
+                    projectsList.getItems().removeAll(change.getRemoved());
                 }
             }
+
             updateEmptyState();
         });
 
         filterProjects("");
         updateEmptyState();
+
+        Services.UI_MANAGER.assignWhileAttached(UIIds.Welcome.WELCOME_PROJECTS, this);
     }
 
     private void updateEmptyState() {
@@ -148,7 +158,7 @@ public class WelcomeProjectsPane extends ScrollPane {
      * Filters the projects list based on the provided search value.
      * Projects whose alias contains the search value (case-insensitive) will be displayed.
      *
-     * @param value the search term to filter projects by
+     * @param value the search term to filter projects by, or null or empty to display all known projects
      */
     public void filterProjects(String value) {
         projectsList.getItems().clear();
@@ -172,21 +182,25 @@ public class WelcomeProjectsPane extends ScrollPane {
 
     /**
      * Sets the sort property for the projects list.
-     * The projects will be automatically sorted when the sort property changes or when new projects are added.
+     * Sorts the current items immediately and listens for sort-value changes and changes to the current item list.
+     * Sorting may replace the item list, so the installed list listener does not follow subsequent replacements.
      *
      * @param observable the observable value containing the sort criteria
      */
     public void setSortProperty(ObservableValue<ProjectSort> observable) {
         this.sortProperty = observable;
 
-        this.sortProperty.addListener((observableValue, oldValue, newValue) -> sortProjects(newValue));
-        projectsList.getItems().addListener((ListChangeListener<Project>) c -> sortProjects(this.sortProperty.getValue()));
+        this.sortProperty.addListener((_, _, newValue) -> sortProjects(newValue));
+        projectsList.getItems()
+            .addListener((ListChangeListener<Project>) _ -> sortProjects(this.sortProperty.getValue()));
         sortProjects(this.sortProperty.getValue());
     }
 
     private void sortProjects(ProjectSort sort) {
         List<Project> copy = new ArrayList<>(projectsList.getItems());
-        if (sort == null) return;
+        if (sort == null)
+            return;
+
         copy.sort(sort.getComparator());
 
         if (copy.equals(projectsList.getItems()))

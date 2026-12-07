@@ -4,173 +4,221 @@ import dev.railroadide.railroad.ide.sst.lexer.Lexer;
 import dev.railroadide.railroad.ide.sst.lexer.Token;
 import dev.railroadide.railroad.ide.sst.lexer.TokenChannel;
 import dev.railroadide.railroad.ide.sst.lexer.TokenFlag;
+import dev.railroadide.railroad.ide.sst.request.internal.ActivityCheckpoint;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxKind;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxTree;
 import dev.railroadide.railroad.ide.sst.syntax.internal.GreenElement;
 import dev.railroadide.railroad.ide.sst.syntax.internal.GreenNode;
+import dev.railroadide.railroad.ide.sst.syntax.internal.GreenToken;
 import dev.railroadide.railroad.ide.sst.syntax.internal.SyntaxInternalFactory;
 import org.jetbrains.annotations.ApiStatus;
 
-import java.util.ArrayList;
-import java.util.EnumSet;
-import java.util.List;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
+/**
+ * Parses Java lexer tokens into immutable green syntax nodes, retaining trivia and
+ * representing malformed input with error nodes and missing tokens.
+ * The supplied lexer is consumed through EOF and remains owned by the caller.
+ */
 @ApiStatus.Internal
-final class JavaGreenParser {
+public final class JavaGreenParser {
     private static final Set<JavaTokenType> CONTEXTUAL_IDENTIFIER_TOKENS = Set.of(
-            JavaTokenType.UNDERSCORE_KEYWORD,
-            JavaTokenType.EXPORTS_KEYWORD,
-            JavaTokenType.MODULE_KEYWORD,
-            JavaTokenType.NON_SEALED_KEYWORD,
-            JavaTokenType.OPEN_KEYWORD,
-            JavaTokenType.OPENS_KEYWORD,
-            JavaTokenType.PERMITS_KEYWORD,
-            JavaTokenType.PROVIDES_KEYWORD,
-            JavaTokenType.RECORD_KEYWORD,
-            JavaTokenType.REQUIRES_KEYWORD,
-            JavaTokenType.SEALED_KEYWORD,
-            JavaTokenType.TO_KEYWORD,
-            JavaTokenType.TRANSITIVE_KEYWORD,
-            JavaTokenType.USES_KEYWORD,
-            JavaTokenType.VAR_KEYWORD,
-            JavaTokenType.WITH_KEYWORD,
-            JavaTokenType.YIELD_KEYWORD,
-            JavaTokenType.WHEN_KEYWORD
-    );
+        JavaTokenType.UNDERSCORE_KEYWORD,
+        JavaTokenType.EXPORTS_KEYWORD,
+        JavaTokenType.MODULE_KEYWORD,
+        JavaTokenType.NON_SEALED_KEYWORD,
+        JavaTokenType.OPEN_KEYWORD,
+        JavaTokenType.OPENS_KEYWORD,
+        JavaTokenType.PERMITS_KEYWORD,
+        JavaTokenType.PROVIDES_KEYWORD,
+        JavaTokenType.RECORD_KEYWORD,
+        JavaTokenType.REQUIRES_KEYWORD,
+        JavaTokenType.SEALED_KEYWORD,
+        JavaTokenType.TO_KEYWORD,
+        JavaTokenType.TRANSITIVE_KEYWORD,
+        JavaTokenType.USES_KEYWORD,
+        JavaTokenType.VAR_KEYWORD,
+        JavaTokenType.WITH_KEYWORD,
+        JavaTokenType.YIELD_KEYWORD,
+        JavaTokenType.WHEN_KEYWORD);
 
     private static final Set<JavaTokenType> TYPE_DECLARATION_MODIFIERS = Set.of(
-            JavaTokenType.PUBLIC_KEYWORD,
-            JavaTokenType.PROTECTED_KEYWORD,
-            JavaTokenType.PRIVATE_KEYWORD,
-            JavaTokenType.ABSTRACT_KEYWORD,
-            JavaTokenType.FINAL_KEYWORD,
-            JavaTokenType.STATIC_KEYWORD,
-            JavaTokenType.STRICTFP_KEYWORD,
-            JavaTokenType.SEALED_KEYWORD,
-            JavaTokenType.NON_SEALED_KEYWORD
-    );
+        JavaTokenType.PUBLIC_KEYWORD,
+        JavaTokenType.PROTECTED_KEYWORD,
+        JavaTokenType.PRIVATE_KEYWORD,
+        JavaTokenType.ABSTRACT_KEYWORD,
+        JavaTokenType.FINAL_KEYWORD,
+        JavaTokenType.STATIC_KEYWORD,
+        JavaTokenType.STRICTFP_KEYWORD,
+        JavaTokenType.SEALED_KEYWORD,
+        JavaTokenType.NON_SEALED_KEYWORD,
+        JavaTokenType.SYNCHRONIZED_KEYWORD,
+        JavaTokenType.NATIVE_KEYWORD,
+        JavaTokenType.TRANSIENT_KEYWORD,
+        JavaTokenType.VOLATILE_KEYWORD);
+
+    private static final Set<JavaTokenType> RESTRICTED_TYPE_NAMES = Set.of(JavaTokenType.VAR_KEYWORD,
+        JavaTokenType.YIELD_KEYWORD, JavaTokenType.RECORD_KEYWORD, JavaTokenType.SEALED_KEYWORD,
+        JavaTokenType.PERMITS_KEYWORD);
 
     private static final Set<JavaTokenType> COMPACT_CONSTRUCTOR_MODIFIERS = Set.of(
-            JavaTokenType.PUBLIC_KEYWORD,
-            JavaTokenType.PROTECTED_KEYWORD,
-            JavaTokenType.PRIVATE_KEYWORD
-    );
+        JavaTokenType.PUBLIC_KEYWORD,
+        JavaTokenType.PROTECTED_KEYWORD,
+        JavaTokenType.PRIVATE_KEYWORD);
 
     private static final Set<JavaTokenType> MEMBER_MODIFIERS = Set.of(
-            JavaTokenType.PUBLIC_KEYWORD,
-            JavaTokenType.PROTECTED_KEYWORD,
-            JavaTokenType.PRIVATE_KEYWORD,
-            JavaTokenType.ABSTRACT_KEYWORD,
-            JavaTokenType.DEFAULT_KEYWORD,
-            JavaTokenType.FINAL_KEYWORD,
-            JavaTokenType.STATIC_KEYWORD,
-            JavaTokenType.STRICTFP_KEYWORD,
-            JavaTokenType.SYNCHRONIZED_KEYWORD,
-            JavaTokenType.NATIVE_KEYWORD,
-            JavaTokenType.TRANSIENT_KEYWORD,
-            JavaTokenType.VOLATILE_KEYWORD
-    );
+        JavaTokenType.PUBLIC_KEYWORD,
+        JavaTokenType.PROTECTED_KEYWORD,
+        JavaTokenType.PRIVATE_KEYWORD,
+        JavaTokenType.ABSTRACT_KEYWORD,
+        JavaTokenType.DEFAULT_KEYWORD,
+        JavaTokenType.FINAL_KEYWORD,
+        JavaTokenType.STATIC_KEYWORD,
+        JavaTokenType.STRICTFP_KEYWORD,
+        JavaTokenType.SYNCHRONIZED_KEYWORD,
+        JavaTokenType.NATIVE_KEYWORD,
+        JavaTokenType.TRANSIENT_KEYWORD,
+        JavaTokenType.VOLATILE_KEYWORD);
 
     private static final Set<JavaTokenType> PARAMETER_AND_LOCAL_MODIFIERS = Set.of(
-            JavaTokenType.PUBLIC_KEYWORD,
-            JavaTokenType.PROTECTED_KEYWORD,
-            JavaTokenType.PRIVATE_KEYWORD,
-            JavaTokenType.ABSTRACT_KEYWORD,
-            JavaTokenType.DEFAULT_KEYWORD,
-            JavaTokenType.FINAL_KEYWORD,
-            JavaTokenType.STATIC_KEYWORD,
-            JavaTokenType.STRICTFP_KEYWORD,
-            JavaTokenType.SYNCHRONIZED_KEYWORD,
-            JavaTokenType.NATIVE_KEYWORD,
-            JavaTokenType.TRANSIENT_KEYWORD,
-            JavaTokenType.VOLATILE_KEYWORD
-    );
+        JavaTokenType.PUBLIC_KEYWORD,
+        JavaTokenType.PROTECTED_KEYWORD,
+        JavaTokenType.PRIVATE_KEYWORD,
+        JavaTokenType.ABSTRACT_KEYWORD,
+        JavaTokenType.DEFAULT_KEYWORD,
+        JavaTokenType.FINAL_KEYWORD,
+        JavaTokenType.STATIC_KEYWORD,
+        JavaTokenType.STRICTFP_KEYWORD,
+        JavaTokenType.SYNCHRONIZED_KEYWORD,
+        JavaTokenType.NATIVE_KEYWORD,
+        JavaTokenType.TRANSIENT_KEYWORD,
+        JavaTokenType.VOLATILE_KEYWORD);
 
     private static final Set<JavaTokenType> PRIMITIVE_TYPE_TOKENS = Set.of(
-            JavaTokenType.BOOLEAN_KEYWORD,
-            JavaTokenType.BYTE_KEYWORD,
-            JavaTokenType.SHORT_KEYWORD,
-            JavaTokenType.INT_KEYWORD,
-            JavaTokenType.LONG_KEYWORD,
-            JavaTokenType.CHAR_KEYWORD,
-            JavaTokenType.FLOAT_KEYWORD,
-            JavaTokenType.DOUBLE_KEYWORD
-    );
+        JavaTokenType.BOOLEAN_KEYWORD,
+        JavaTokenType.BYTE_KEYWORD,
+        JavaTokenType.SHORT_KEYWORD,
+        JavaTokenType.INT_KEYWORD,
+        JavaTokenType.LONG_KEYWORD,
+        JavaTokenType.CHAR_KEYWORD,
+        JavaTokenType.FLOAT_KEYWORD,
+        JavaTokenType.DOUBLE_KEYWORD);
 
     private static final Set<JavaTokenType> TYPE_REFERENCE_FOLLOW_SET = Set.of(
-            JavaTokenType.COMMA,
-            JavaTokenType.SEMICOLON,
-            JavaTokenType.CLOSE_PAREN,
-            JavaTokenType.CLOSE_BRACKET,
-            JavaTokenType.CLOSE_BRACE,
-            JavaTokenType.OPEN_BRACE,
-            JavaTokenType.OPEN_PAREN,
-            JavaTokenType.COLON,
-            JavaTokenType.ARROW,
-            JavaTokenType.EQUALS,
-            JavaTokenType.DOT,
-            JavaTokenType.AMPERSAND,
-            JavaTokenType.PIPE,
-            JavaTokenType.QUESTION_MARK,
-            JavaTokenType.EXTENDS_KEYWORD,
-            JavaTokenType.IMPLEMENTS_KEYWORD,
-            JavaTokenType.PERMITS_KEYWORD,
-            JavaTokenType.THROWS_KEYWORD
-    );
+        JavaTokenType.COMMA,
+        JavaTokenType.SEMICOLON,
+        JavaTokenType.CLOSE_PAREN,
+        JavaTokenType.CLOSE_BRACKET,
+        JavaTokenType.CLOSE_BRACE,
+        JavaTokenType.OPEN_BRACE,
+        JavaTokenType.OPEN_PAREN,
+        JavaTokenType.COLON,
+        JavaTokenType.ARROW,
+        JavaTokenType.EQUALS,
+        JavaTokenType.DOT,
+        JavaTokenType.AMPERSAND,
+        JavaTokenType.PIPE,
+        JavaTokenType.QUESTION_MARK,
+        JavaTokenType.EXTENDS_KEYWORD,
+        JavaTokenType.IMPLEMENTS_KEYWORD,
+        JavaTokenType.PERMITS_KEYWORD,
+        JavaTokenType.THROWS_KEYWORD);
 
     private static final Set<JavaTokenType> EXPRESSION_FOLLOW_SET = Set.of(
-            JavaTokenType.COMMA,
-            JavaTokenType.SEMICOLON,
-            JavaTokenType.CLOSE_PAREN,
-            JavaTokenType.CLOSE_BRACKET,
-            JavaTokenType.CLOSE_BRACE,
-            JavaTokenType.COLON,
-            JavaTokenType.ARROW,
-            JavaTokenType.WHEN_KEYWORD
-    );
+        JavaTokenType.COMMA,
+        JavaTokenType.SEMICOLON,
+        JavaTokenType.CLOSE_PAREN,
+        JavaTokenType.CLOSE_BRACKET,
+        JavaTokenType.CLOSE_BRACE,
+        JavaTokenType.COLON,
+        JavaTokenType.ARROW,
+        JavaTokenType.WHEN_KEYWORD);
 
     private static final Set<JavaTokenType> STATEMENT_FOLLOW_SET = Set.of(
-            JavaTokenType.SEMICOLON,
-            JavaTokenType.CLOSE_BRACE,
-            JavaTokenType.CASE_KEYWORD,
-            JavaTokenType.DEFAULT_KEYWORD,
-            JavaTokenType.CATCH_KEYWORD,
-            JavaTokenType.FINALLY_KEYWORD
-    );
+        JavaTokenType.SEMICOLON,
+        JavaTokenType.CLOSE_BRACE,
+        JavaTokenType.CASE_KEYWORD,
+        JavaTokenType.DEFAULT_KEYWORD,
+        JavaTokenType.CATCH_KEYWORD,
+        JavaTokenType.FINALLY_KEYWORD);
 
     private static final Set<JavaTokenType> TYPE_MEMBER_FOLLOW_SET = Set.of(
-            JavaTokenType.SEMICOLON,
-            JavaTokenType.CLOSE_BRACE
-    );
+        JavaTokenType.SEMICOLON,
+        JavaTokenType.CLOSE_BRACE);
 
     private final Lexer<JavaTokenType> lexer;
     private final List<Token<JavaTokenType>> tokens = new ArrayList<>();
+    private final Runnable activityCheck;
 
     private int position;
+    private int pendingTypeArgumentClosers;
+    private boolean lambdaOperandsAllowed = true;
+    private int recoveries;
 
-    JavaGreenParser(Lexer<JavaTokenType> lexer) {
-        this.lexer = Objects.requireNonNull(lexer, "lexer");
+    /**
+     * Creates a parser that reads from the supplied lexer's current position.
+     *
+     * @param lexer Java token source to consume, including its EOF token
+     */
+    public JavaGreenParser(Lexer<JavaTokenType> lexer) {
+        this(lexer, () -> {
+            // Default activity check does nothing
+        });
     }
 
-    SyntaxTree parseSyntaxTree() {
+    /**
+     * Creates a parser using the parse owner's cooperative activity check.
+     * Hot loops poll the callback's work budget when it is an {@link ActivityCheckpoint};
+     * ordinary callbacks run immediately. Request-aware parsing shares one budget across
+     * lexing, tree construction, and validation. Phase boundaries always check immediately.
+     * The supplied lexer should also check activity within expensive token production;
+     * parser checks cannot interrupt an individual call to an uncooperative lexer.
+     * Callback exceptions propagate without returning a partial root. Discard this parser
+     * after cancellation; partially consumed state is not rolled back.
+     *
+     * @param lexer Java token source, retained and left open for its owner
+     * @param activityCheck request activity check, invoked on the parsing thread
+     * @throws NullPointerException if either argument is {@code null}
+     */
+    public JavaGreenParser(Lexer<JavaTokenType> lexer, Runnable activityCheck) {
+        this.lexer = Objects.requireNonNull(lexer, "lexer");
+        this.activityCheck = Objects.requireNonNull(activityCheck, "activityCheck");
+    }
+
+    /**
+     * Consumes the lexer and wraps the parsed compilation unit in a syntax tree.
+     *
+     * @return syntax tree containing the parsed nodes, tokens, and recovery markers
+     */
+    public SyntaxTree parseSyntaxTree() {
         return SyntaxInternalFactory.treeFromGreenRoot(parseGreenTree());
     }
 
-    GreenNode parseGreenTree() {
+    /**
+     * Consumes the lexer through EOF and parses a compilation unit.
+     *
+     * @return immutable compilation-unit root, including any syntax recovery nodes
+     */
+    public GreenNode parseGreenTree() {
+        activityCheck.run();
         readAllTokens();
+        activityCheck.run();
         position = 0;
-        return parseCompilationUnit();
+        pendingTypeArgumentClosers = 0;
+        GreenNode compilationUnit = parseCompilationUnit();
+        activityCheck.run();
+        return compilationUnit;
     }
 
     private GreenNode parseCompilationUnit() {
         List<GreenElement> children = new ArrayList<>();
 
         GreenNode packageDeclaration = parseOptionalPackageDeclaration();
-        if (packageDeclaration != null)
+        if (packageDeclaration != null) {
             children.add(packageDeclaration);
+        }
 
         while (true) {
             GreenNode importDeclaration = parseOptionalImportDeclaration();
@@ -181,8 +229,9 @@ final class JavaGreenParser {
         }
 
         GreenNode moduleDeclaration = parseOptionalModuleDeclaration();
-        if (moduleDeclaration != null)
+        if (moduleDeclaration != null) {
             children.add(moduleDeclaration);
+        }
 
         while (hasMoreTokens()) {
             // Keep trailing trivia attached to the compilation unit instead of
@@ -214,10 +263,34 @@ final class JavaGreenParser {
                 continue;
             }
 
+            GreenNode memberDeclaration = isCompactMemberStart() ? parseOptionalMemberDeclaration(null, false) : null;
+            if (memberDeclaration != null) {
+                children.add(memberDeclaration);
+                continue;
+            }
+
             children.add(parseTopLevelRemainder(JavaSyntaxKinds.ERROR));
         }
 
         return greenNode(JavaSyntaxKinds.COMPILATION_UNIT, children);
+    }
+
+    /**
+     * Reports whether a field or method of a compact compilation unit starts here: a type or {@code void} followed by
+     * a name, or the type parameters of a generic method.
+     */
+    private boolean isCompactMemberStart() {
+        ParserCheckpoint checkpoint = mark();
+        parseMemberPrefix();
+        JavaTokenType next = peekSignificantType();
+        boolean member = next == JavaTokenType.LEFT_ANGLED_BRACKET || next == JavaTokenType.VOID_KEYWORD;
+        if (!member && (isIdentifierLike(next) || isPrimitiveTypeToken(next))) {
+            parseTypeReference();
+            member = isIdentifierLike(peekSignificantType());
+        }
+
+        rollback(checkpoint);
+        return member;
     }
 
     private GreenNode parseOptionalPackageDeclaration() {
@@ -326,6 +399,7 @@ final class JavaGreenParser {
         while (true) {
             if (matchSignificant(JavaTokenType.STATIC_KEYWORD, children))
                 continue;
+
             if (matchSignificant(JavaTokenType.TRANSITIVE_KEYWORD, children))
                 continue;
 
@@ -419,8 +493,9 @@ final class JavaGreenParser {
             }
         }
 
-        if (!foundTerminator)
+        if (!foundTerminator) {
             children.add(missingToken(JavaTokenType.SEMICOLON));
+        }
 
         return greenNode(JavaSyntaxKinds.MODULE_UNKNOWN_DIRECTIVE, children);
     }
@@ -432,13 +507,17 @@ final class JavaGreenParser {
         JavaTokenType tokenType = peekSignificantType();
         if (tokenType == JavaTokenType.CLASS_KEYWORD)
             return parseClassDeclaration(prefix);
+
         if (tokenType == JavaTokenType.INTERFACE_KEYWORD)
             return parseInterfaceDeclaration(prefix);
+
         if (tokenType == JavaTokenType.ENUM_KEYWORD)
             return parseEnumDeclaration(prefix);
+
         if (tokenType == JavaTokenType.AT_INTERFACE_KEYWORD)
             return parseAnnotationTypeDeclaration(prefix);
-        if (tokenType == JavaTokenType.RECORD_KEYWORD)
+
+        if (tokenType == JavaTokenType.RECORD_KEYWORD && isIdentifierLike(peekSignificantTypeAfter(1)))
             return parseRecordDeclaration(prefix);
 
         position = marker;
@@ -449,25 +528,30 @@ final class JavaGreenParser {
         List<GreenElement> children = new ArrayList<>(prefix);
 
         expectSignificant(JavaTokenType.CLASS_KEYWORD, children);
-        Token<JavaTokenType> classNameToken = consumeIdentifierLike(children);
-        if (classNameToken == null)
-            children.add(missingToken(JavaTokenType.IDENTIFIER));
+        Token<JavaTokenType> classNameToken = consumeTypeName(children);
 
         GreenNode typeParameters = parseOptionalTypeParameters();
-        if (typeParameters != null)
+        if (typeParameters != null) {
             children.add(typeParameters);
+        }
 
-        GreenNode extendsClause = parseOptionalTypeClause(JavaTokenType.EXTENDS_KEYWORD, JavaSyntaxKinds.EXTENDS_CLAUSE);
-        if (extendsClause != null)
+        GreenNode extendsClause = parseOptionalTypeClause(JavaTokenType.EXTENDS_KEYWORD,
+            JavaSyntaxKinds.EXTENDS_CLAUSE);
+        if (extendsClause != null) {
             children.add(extendsClause);
+        }
 
-        GreenNode implementsClause = parseOptionalTypeClause(JavaTokenType.IMPLEMENTS_KEYWORD, JavaSyntaxKinds.IMPLEMENTS_CLAUSE);
-        if (implementsClause != null)
+        GreenNode implementsClause = parseOptionalTypeClause(JavaTokenType.IMPLEMENTS_KEYWORD,
+            JavaSyntaxKinds.IMPLEMENTS_CLAUSE);
+        if (implementsClause != null) {
             children.add(implementsClause);
+        }
 
-        GreenNode permitsClause = parseOptionalTypeClause(JavaTokenType.PERMITS_KEYWORD, JavaSyntaxKinds.PERMITS_CLAUSE);
-        if (permitsClause != null)
+        GreenNode permitsClause = parseOptionalTypeClause(JavaTokenType.PERMITS_KEYWORD,
+            JavaSyntaxKinds.PERMITS_CLAUSE);
+        if (permitsClause != null) {
             children.add(permitsClause);
+        }
 
         String className = classNameToken == null ? null : classNameToken.lexeme();
         children.add(parseTypeBody(JavaSyntaxKinds.CLASS_BODY, JavaSyntaxKinds.TYPE_MEMBER, className, true, true));
@@ -478,20 +562,24 @@ final class JavaGreenParser {
         List<GreenElement> children = new ArrayList<>(prefix);
 
         expectSignificant(JavaTokenType.INTERFACE_KEYWORD, children);
-        if (consumeIdentifierLike(children) == null)
-            children.add(missingToken(JavaTokenType.IDENTIFIER));
+        consumeTypeName(children);
 
         GreenNode typeParameters = parseOptionalTypeParameters();
-        if (typeParameters != null)
+        if (typeParameters != null) {
             children.add(typeParameters);
+        }
 
-        GreenNode extendsClause = parseOptionalTypeClause(JavaTokenType.EXTENDS_KEYWORD, JavaSyntaxKinds.EXTENDS_CLAUSE);
-        if (extendsClause != null)
+        GreenNode extendsClause = parseOptionalTypeClause(JavaTokenType.EXTENDS_KEYWORD,
+            JavaSyntaxKinds.EXTENDS_CLAUSE);
+        if (extendsClause != null) {
             children.add(extendsClause);
+        }
 
-        GreenNode permitsClause = parseOptionalTypeClause(JavaTokenType.PERMITS_KEYWORD, JavaSyntaxKinds.PERMITS_CLAUSE);
-        if (permitsClause != null)
+        GreenNode permitsClause = parseOptionalTypeClause(JavaTokenType.PERMITS_KEYWORD,
+            JavaSyntaxKinds.PERMITS_CLAUSE);
+        if (permitsClause != null) {
             children.add(permitsClause);
+        }
 
         children.add(parseTypeBody(JavaSyntaxKinds.INTERFACE_BODY, JavaSyntaxKinds.TYPE_MEMBER, null, false, false));
         return greenNode(JavaSyntaxKinds.INTERFACE_DECLARATION, children);
@@ -501,13 +589,13 @@ final class JavaGreenParser {
         List<GreenElement> children = new ArrayList<>(prefix);
 
         expectSignificant(JavaTokenType.ENUM_KEYWORD, children);
-        Token<JavaTokenType> enumNameToken = consumeIdentifierLike(children);
-        if (enumNameToken == null)
-            children.add(missingToken(JavaTokenType.IDENTIFIER));
+        Token<JavaTokenType> enumNameToken = consumeTypeName(children);
 
-        GreenNode implementsClause = parseOptionalTypeClause(JavaTokenType.IMPLEMENTS_KEYWORD, JavaSyntaxKinds.IMPLEMENTS_CLAUSE);
-        if (implementsClause != null)
+        GreenNode implementsClause = parseOptionalTypeClause(JavaTokenType.IMPLEMENTS_KEYWORD,
+            JavaSyntaxKinds.IMPLEMENTS_CLAUSE);
+        if (implementsClause != null) {
             children.add(implementsClause);
+        }
 
         String enumName = enumNameToken == null ? null : enumNameToken.lexeme();
         children.add(parseEnumBody(enumName));
@@ -518,10 +606,21 @@ final class JavaGreenParser {
         List<GreenElement> children = new ArrayList<>(prefix);
 
         expectSignificant(JavaTokenType.AT_INTERFACE_KEYWORD, children);
-        if (consumeIdentifierLike(children) == null)
-            children.add(missingToken(JavaTokenType.IDENTIFIER));
+        consumeTypeName(children);
 
-        children.add(parseTypeBody(JavaSyntaxKinds.ANNOTATION_TYPE_BODY, JavaSyntaxKinds.ANNOTATION_TYPE_MEMBER, null, false, false));
+        GreenNode typeParameters = parseOptionalTypeParameters();
+        if (typeParameters != null) {
+            children.add(typeParameters);
+        }
+
+        GreenNode extendsClause = parseOptionalTypeClause(JavaTokenType.EXTENDS_KEYWORD,
+            JavaSyntaxKinds.EXTENDS_CLAUSE);
+        if (extendsClause != null) {
+            children.add(extendsClause);
+        }
+
+        children.add(parseTypeBody(JavaSyntaxKinds.ANNOTATION_TYPE_BODY, JavaSyntaxKinds.ANNOTATION_TYPE_MEMBER, null,
+            false, false));
         return greenNode(JavaSyntaxKinds.ANNOTATION_TYPE_DECLARATION, children);
     }
 
@@ -529,19 +628,20 @@ final class JavaGreenParser {
         List<GreenElement> children = new ArrayList<>(prefix);
 
         expectSignificant(JavaTokenType.RECORD_KEYWORD, children);
-        Token<JavaTokenType> recordNameToken = consumeIdentifierLike(children);
-        if (recordNameToken == null)
-            children.add(missingToken(JavaTokenType.IDENTIFIER));
+        Token<JavaTokenType> recordNameToken = consumeTypeName(children);
 
         GreenNode typeParameters = parseOptionalTypeParameters();
-        if (typeParameters != null)
+        if (typeParameters != null) {
             children.add(typeParameters);
+        }
 
         children.add(parseRecordHeader());
 
-        GreenNode implementsClause = parseOptionalTypeClause(JavaTokenType.IMPLEMENTS_KEYWORD, JavaSyntaxKinds.IMPLEMENTS_CLAUSE);
-        if (implementsClause != null)
+        GreenNode implementsClause = parseOptionalTypeClause(JavaTokenType.IMPLEMENTS_KEYWORD,
+            JavaSyntaxKinds.IMPLEMENTS_CLAUSE);
+        if (implementsClause != null) {
             children.add(implementsClause);
+        }
 
         String recordName = recordNameToken == null ? null : recordNameToken.lexeme();
         children.add(parseRecordBody(recordName));
@@ -566,7 +666,7 @@ final class JavaGreenParser {
     }
 
     private GreenNode parseTypeReference() {
-        int checkpoint = mark();
+        ParserCheckpoint checkpoint = mark();
         GreenNode typeReference = parseTypeReferenceCore();
         if (madeProgress(checkpoint))
             return typeReference;
@@ -581,9 +681,9 @@ final class JavaGreenParser {
         if (separator != JavaTokenType.AMPERSAND && separator != JavaTokenType.PIPE)
             return left;
 
-        SyntaxKind compositeKind = separator == JavaTokenType.AMPERSAND ?
-                JavaSyntaxKinds.INTERSECTION_TYPE_REFERENCE :
-                JavaSyntaxKinds.UNION_TYPE_REFERENCE;
+        SyntaxKind compositeKind = separator == JavaTokenType.AMPERSAND
+            ? JavaSyntaxKinds.INTERSECTION_TYPE_REFERENCE
+            : JavaSyntaxKinds.UNION_TYPE_REFERENCE;
         List<GreenElement> children = new ArrayList<>();
         children.add(left);
         while (matchSignificant(separator, children)) {
@@ -609,7 +709,7 @@ final class JavaGreenParser {
         }
 
         children.add(parseTypeParameter());
-        while (matchSignificant(JavaTokenType.COMMA, children)) {
+        while (pendingTypeArgumentClosers == 0 && matchSignificant(JavaTokenType.COMMA, children)) {
             children.add(parseTypeParameter());
         }
 
@@ -638,8 +738,10 @@ final class JavaGreenParser {
 
         if (tokenType == JavaTokenType.QUESTION_MARK) {
             expectSignificant(JavaTokenType.QUESTION_MARK, children);
-            if (matchSignificant(JavaTokenType.EXTENDS_KEYWORD, children) || matchSignificant(JavaTokenType.SUPER_KEYWORD, children))
+            if (matchSignificant(JavaTokenType.EXTENDS_KEYWORD, children)
+                || matchSignificant(JavaTokenType.SUPER_KEYWORD, children)) {
                 children.add(parseTypeBound());
+            }
 
             return greenNode(JavaSyntaxKinds.WILDCARD_TYPE, children);
         }
@@ -652,7 +754,8 @@ final class JavaGreenParser {
         if (tokenType == JavaTokenType.AT || isIdentifierLike(tokenType))
             return parseClassOrInterfaceTypeReference(children);
 
-        if (!isTypeReferenceFollowToken(tokenType) && tokenType != null && tokenType != JavaTokenType.EOF) {
+        if (!isTypeReferenceFollowToken(tokenType) && tokenType != JavaTokenType.EOF) {
+            recoveries++;
             children.add(consumeToken());
         } else {
             children.add(missingToken(JavaTokenType.IDENTIFIER));
@@ -664,12 +767,14 @@ final class JavaGreenParser {
     private GreenNode parseClassOrInterfaceTypeReference(List<GreenElement> prefix) {
         List<GreenElement> children = new ArrayList<>(prefix);
 
-        if (consumeIdentifierLike(children) == null)
+        if (consumeIdentifierLike(children) == null) {
             children.add(missingToken(JavaTokenType.IDENTIFIER));
+        }
 
         GreenNode typeArguments = parseOptionalTypeArguments();
-        if (typeArguments != null)
+        if (typeArguments != null) {
             children.add(typeArguments);
+        }
 
         while (true) {
             int dotIndex = nextSignificantIndex(position);
@@ -690,8 +795,9 @@ final class JavaGreenParser {
             }
 
             typeArguments = parseOptionalTypeArguments();
-            if (typeArguments != null)
+            if (typeArguments != null) {
                 children.add(typeArguments);
+            }
         }
 
         return greenNode(JavaSyntaxKinds.TYPE_REFERENCE, children);
@@ -702,11 +808,11 @@ final class JavaGreenParser {
         consumeTrivia(children);
         consumeTypeUseAnnotations(children);
 
-        if (consumeIdentifierLike(children) == null)
-            children.add(missingToken(JavaTokenType.IDENTIFIER));
+        consumeTypeName(children);
 
-        if (matchSignificant(JavaTokenType.EXTENDS_KEYWORD, children))
+        if (matchSignificant(JavaTokenType.EXTENDS_KEYWORD, children)) {
             children.add(parseTypeBound());
+        }
 
         return greenNode(JavaSyntaxKinds.TYPE_PARAMETER, children);
     }
@@ -723,7 +829,7 @@ final class JavaGreenParser {
             return greenNode(JavaSyntaxKinds.DIAMOND_TYPE_ARGUMENTS, children);
 
         children.add(parseTypeArgument());
-        while (matchSignificant(JavaTokenType.COMMA, children)) {
+        while (pendingTypeArgumentClosers == 0 && matchSignificant(JavaTokenType.COMMA, children)) {
             children.add(parseTypeArgument());
         }
 
@@ -747,7 +853,7 @@ final class JavaGreenParser {
 
     private List<GreenElement> parseOptionalDimensions() {
         List<GreenElement> dimensions = new ArrayList<>();
-        while (true) {
+        while (pendingTypeArgumentClosers == 0) {
             int marker = position;
             List<GreenElement> dimensionChildren = new ArrayList<>();
 
@@ -778,18 +884,25 @@ final class JavaGreenParser {
     }
 
     private void consumeTypeUseAnnotations(List<GreenElement> children) {
-        while (peekSignificantType() == JavaTokenType.AT) {
+        while (pendingTypeArgumentClosers == 0 && peekSignificantType() == JavaTokenType.AT) {
             children.add(parseAnnotation());
             consumeTrivia(children);
         }
     }
 
     private void expectTypeArgumentListClose(List<GreenElement> children) {
-        if (!matchAnyTypeArgumentListClose(children))
+        if (!matchAnyTypeArgumentListClose(children)) {
             children.add(missingToken(JavaTokenType.RIGHT_ANGLED_BRACKET));
+        }
     }
 
     private boolean matchAnyTypeArgumentListClose(List<GreenElement> children) {
+        if (pendingTypeArgumentClosers > 0) {
+            children.add(greenToken(JavaSyntaxKinds.tokenKind(JavaTokenType.RIGHT_ANGLED_BRACKET), ">"));
+            pendingTypeArgumentClosers--;
+            return true;
+        }
+
         consumeTrivia(children);
         if (!hasMoreTokens())
             return false;
@@ -798,14 +911,21 @@ final class JavaGreenParser {
         if (!isTypeArgumentListCloseToken(tokenType))
             return false;
 
-        children.add(consumeToken());
+        if (tokenType == JavaTokenType.RIGHT_ANGLED_BRACKET) {
+            children.add(consumeToken());
+            return true;
+        }
+
+        consumeToken();
+        children.add(greenToken(JavaSyntaxKinds.tokenKind(JavaTokenType.RIGHT_ANGLED_BRACKET), ">"));
+        pendingTypeArgumentClosers = tokenType == JavaTokenType.RIGHT_SHIFT ? 1 : 2;
         return true;
     }
 
     private static boolean isTypeArgumentListCloseToken(JavaTokenType tokenType) {
         return tokenType == JavaTokenType.RIGHT_ANGLED_BRACKET ||
-                tokenType == JavaTokenType.RIGHT_SHIFT ||
-                tokenType == JavaTokenType.UNSIGNED_RIGHT_SHIFT;
+            tokenType == JavaTokenType.RIGHT_SHIFT ||
+            tokenType == JavaTokenType.UNSIGNED_RIGHT_SHIFT;
     }
 
     private GreenNode parseRecordHeader() {
@@ -825,39 +945,27 @@ final class JavaGreenParser {
                 break;
             }
 
-            children.add(parseRecordComponent());
+            children.add(parseParameter(JavaSyntaxKinds.RECORD_COMPONENT));
             consumeTrivia(children);
             if (matchSignificant(JavaTokenType.COMMA, children))
                 continue;
 
             next = peekSignificantToken();
-            if (next != null && !isEof(next) && next.type() != JavaTokenType.CLOSE_PAREN)
+            if (next != null && !isEof(next) && next.type() != JavaTokenType.CLOSE_PAREN) {
                 children.add(missingToken(JavaTokenType.COMMA));
+            }
         }
 
         return greenNode(JavaSyntaxKinds.RECORD_HEADER, children);
     }
 
-    private GreenNode parseRecordComponent() {
-        int marker = position;
-        List<GreenElement> children = new ArrayList<>();
-
-        consumeModifiersAndAnnotations(children, JavaGreenParser::isParameterOrLocalModifier);
-        children.add(parseTypeReference());
-        if (consumeIdentifierLike(children) == null)
-            children.add(missingToken(JavaTokenType.IDENTIFIER));
-
-        appendOptionalDimensions(children);
-        if (position == marker) {
-            Token<JavaTokenType> token = peekSignificantToken();
-            if (token != null && !isEof(token) && token.type() != JavaTokenType.COMMA && token.type() != JavaTokenType.CLOSE_PAREN)
-                children.add(consumeToken());
-        }
-
-        return greenNode(JavaSyntaxKinds.RECORD_COMPONENT, children);
-    }
-
-    private GreenNode parseTypeBody(SyntaxKind bodyKind, SyntaxKind memberKind, String ownerName, boolean allowConstructors, boolean allowInitializers) {
+    private GreenNode parseTypeBody(
+        SyntaxKind bodyKind,
+        SyntaxKind memberKind,
+        String ownerName,
+        boolean allowConstructors,
+        boolean allowInitializers
+    ) {
         List<GreenElement> children = new ArrayList<>();
 
         expectSignificant(JavaTokenType.OPEN_BRACE, children);
@@ -1049,15 +1157,16 @@ final class JavaGreenParser {
             consumeTrivia(children);
         }
 
-        if (consumeIdentifierLike(children) == null)
+        if (consumeIdentifierLike(children) == null) {
             children.add(missingToken(JavaTokenType.IDENTIFIER));
+        }
 
         if (matchSignificant(JavaTokenType.OPEN_PAREN, children)) {
             consumeParenthesizedTail(children);
         }
 
         if (peekSignificantType() == JavaTokenType.OPEN_BRACE) {
-            children.add(parseBlock());
+            children.add(parseAnonymousClassBody());
         }
 
         return greenNode(JavaSyntaxKinds.ENUM_CONSTANT, children);
@@ -1112,7 +1221,12 @@ final class JavaGreenParser {
         return greenNode(JavaSyntaxKinds.EMPTY_TYPE_DECLARATION, children);
     }
 
-    private GreenNode parseTypeBodyMember(SyntaxKind memberKind, String ownerName, boolean allowConstructors, boolean allowInitializers) {
+    private GreenNode parseTypeBodyMember(
+        SyntaxKind memberKind,
+        String ownerName,
+        boolean allowConstructors,
+        boolean allowInitializers
+    ) {
         if (allowInitializers) {
             GreenNode staticInitializer = parseOptionalStaticInitializer();
             if (staticInitializer != null)
@@ -1130,8 +1244,13 @@ final class JavaGreenParser {
         return parseTypeBodyMemberFallback(memberKind);
     }
 
-    private GreenNode parseTypeBodyMemberWithRecovery(SyntaxKind memberKind, String ownerName, boolean allowConstructors, boolean allowInitializers) {
-        int checkpoint = mark();
+    private GreenNode parseTypeBodyMemberWithRecovery(
+        SyntaxKind memberKind,
+        String ownerName,
+        boolean allowConstructors,
+        boolean allowInitializers
+    ) {
+        ParserCheckpoint checkpoint = mark();
         GreenNode member = parseTypeBodyMember(memberKind, ownerName, allowConstructors, allowInitializers);
         if (madeProgress(checkpoint))
             return member;
@@ -1173,7 +1292,7 @@ final class JavaGreenParser {
     }
 
     private GreenNode parseOptionalMemberDeclaration(String ownerName, boolean allowConstructors) {
-        int marker = position;
+        ParserCheckpoint checkpoint = mark();
         List<GreenElement> prefix = parseMemberPrefix();
         int afterPrefix = position;
 
@@ -1189,7 +1308,7 @@ final class JavaGreenParser {
         if (fieldOrMethodDeclaration != null)
             return fieldOrMethodDeclaration;
 
-        position = marker;
+        rollback(checkpoint);
         return null;
     }
 
@@ -1214,8 +1333,9 @@ final class JavaGreenParser {
         children.add(parseParameterList());
 
         GreenNode throwsClause = parseOptionalThrowsClause();
-        if (throwsClause != null)
+        if (throwsClause != null) {
             children.add(throwsClause);
+        }
 
         if (peekSignificantType() == JavaTokenType.OPEN_BRACE) {
             children.add(parseBlock());
@@ -1239,8 +1359,9 @@ final class JavaGreenParser {
         children.add(memberType);
 
         List<GreenElement> nameTokens = new ArrayList<>();
-        if (consumeIdentifierLike(nameTokens) == null)
+        if (consumeIdentifierLike(nameTokens) == null) {
             nameTokens.add(missingToken(JavaTokenType.IDENTIFIER));
+        }
 
         if (peekSignificantType() == JavaTokenType.OPEN_PAREN) {
             children.addAll(nameTokens);
@@ -1248,8 +1369,9 @@ final class JavaGreenParser {
             appendOptionalDimensions(children);
 
             GreenNode throwsClause = parseOptionalThrowsClause();
-            if (throwsClause != null)
+            if (throwsClause != null) {
                 children.add(throwsClause);
+            }
 
             if (matchSignificant(JavaTokenType.DEFAULT_KEYWORD, children)) {
                 consumeUntilSemicolonOrBoundary(children);
@@ -1290,8 +1412,9 @@ final class JavaGreenParser {
 
     private GreenNode parseVariableDeclarator() {
         List<GreenElement> nameTokens = new ArrayList<>();
-        if (consumeIdentifierLike(nameTokens) == null)
+        if (consumeIdentifierLike(nameTokens) == null) {
             nameTokens.add(missingToken(JavaTokenType.IDENTIFIER));
+        }
 
         return parseVariableDeclaratorFromNameTokens(nameTokens);
     }
@@ -1316,6 +1439,7 @@ final class JavaGreenParser {
         List<GreenElement> children = new ArrayList<>();
 
         expectSignificant(JavaTokenType.OPEN_PAREN, children);
+        boolean first = true;
         while (hasMoreTokens()) {
             consumeTrivia(children);
             Token<JavaTokenType> next = peekSignificantToken();
@@ -1329,36 +1453,59 @@ final class JavaGreenParser {
                 break;
             }
 
-            children.add(parseParameter());
+            children.add(parseParameter(JavaSyntaxKinds.PARAMETER, first));
+            first = false;
             consumeTrivia(children);
             if (matchSignificant(JavaTokenType.COMMA, children))
                 continue;
 
             next = peekSignificantToken();
-            if (next != null && !isEof(next) && next.type() != JavaTokenType.CLOSE_PAREN)
+            if (next != null && !isEof(next) && next.type() != JavaTokenType.CLOSE_PAREN) {
                 children.add(missingToken(JavaTokenType.COMMA));
+            }
         }
 
         return greenNode(JavaSyntaxKinds.PARAMETER_LIST, children);
     }
 
     private GreenNode parseParameter() {
+        return parseParameter(JavaSyntaxKinds.PARAMETER);
+    }
+
+    private GreenNode parseParameter(SyntaxKind kind) {
+        return parseParameter(kind, false);
+    }
+
+    private GreenNode parseParameter(SyntaxKind kind, boolean allowReceiver) {
         int marker = position;
         List<GreenElement> children = new ArrayList<>();
         consumeModifiersAndAnnotations(children, JavaGreenParser::isParameterOrLocalModifier);
         children.add(parseTypeReference());
         consumeTypeUseAnnotations(children);
         matchSignificant(JavaTokenType.ELLIPSIS, children);
-        if (consumeIdentifierLike(children) == null)
+        if (allowReceiver && isReceiverNameStart()) {
+            while (!matchSignificant(JavaTokenType.THIS_KEYWORD, children)) {
+                consumeIdentifierLike(children);
+                matchSignificant(JavaTokenType.DOT, children);
+            }
+
+            return greenNode(JavaSyntaxKinds.RECEIVER_PARAMETER, children);
+        }
+
+        if (consumeIdentifierLike(children) == null) {
             children.add(missingToken(JavaTokenType.IDENTIFIER));
+        }
+
         appendOptionalDimensions(children);
         if (position == marker) {
             Token<JavaTokenType> token = peekSignificantToken();
-            if (token != null && !isEof(token) && token.type() != JavaTokenType.COMMA && token.type() != JavaTokenType.CLOSE_PAREN)
+            if (token != null && !isEof(token) && token.type() != JavaTokenType.COMMA
+                && token.type() != JavaTokenType.CLOSE_PAREN) {
                 children.add(consumeToken());
+            }
         }
 
-        return greenNode(JavaSyntaxKinds.PARAMETER, children);
+        return greenNode(kind, children);
     }
 
     private GreenNode parseOptionalThrowsClause() {
@@ -1396,7 +1543,8 @@ final class JavaGreenParser {
 
             JavaTokenType tokenType = token.type();
             if (parenDepth == 0 && bracketDepth == 0 && braceDepth == 0 && angleDepth == 0) {
-                if (tokenType == JavaTokenType.COMMA || tokenType == JavaTokenType.SEMICOLON || tokenType == JavaTokenType.CLOSE_BRACE)
+                if (tokenType == JavaTokenType.COMMA || tokenType == JavaTokenType.SEMICOLON
+                    || tokenType == JavaTokenType.CLOSE_BRACE)
                     break;
             }
 
@@ -1474,8 +1622,9 @@ final class JavaGreenParser {
                 break;
         }
 
-        if (children.isEmpty() && hasMoreTokens() && !isEof(peek()))
+        if (children.isEmpty() && hasMoreTokens() && !isEof(peek())) {
             children.add(consumeToken());
+        }
 
         return greenNode(memberKind, children);
     }
@@ -1525,16 +1674,17 @@ final class JavaGreenParser {
                 break;
         }
 
-        if (children.isEmpty() && hasMoreTokens() && !isEof(peek()))
+        if (children.isEmpty() && hasMoreTokens() && !isEof(peek())) {
             children.add(consumeToken());
+        }
 
         return greenNode(kind, children);
     }
 
     private GreenNode parseExpression() {
-        int checkpoint = mark();
+        ParserCheckpoint checkpoint = mark();
         GreenNode expression;
-        if (isLambdaHeader()) {
+        if (isLambdaHeader() && !isBlockBodiedLambdaStart()) {
             expression = parseLambdaExpression();
         } else {
             expression = parseAssignmentExpression();
@@ -1676,11 +1826,10 @@ final class JavaGreenParser {
             }
 
             if (operator != JavaTokenType.LEFT_ANGLED_BRACKET &&
-                    operator != JavaTokenType.LESS_THAN_OR_EQUALS &&
-                    operator != JavaTokenType.RIGHT_ANGLED_BRACKET &&
-                    operator != JavaTokenType.GREATER_THAN_OR_EQUALS) {
+                operator != JavaTokenType.LESS_THAN_OR_EQUALS &&
+                operator != JavaTokenType.RIGHT_ANGLED_BRACKET &&
+                operator != JavaTokenType.GREATER_THAN_OR_EQUALS)
                 break;
-            }
 
             List<GreenElement> children = new ArrayList<>();
             children.add(left);
@@ -1697,10 +1846,9 @@ final class JavaGreenParser {
         while (true) {
             JavaTokenType operator = peekSignificantType();
             if (operator != JavaTokenType.LEFT_SHIFT &&
-                    operator != JavaTokenType.RIGHT_SHIFT &&
-                    operator != JavaTokenType.UNSIGNED_RIGHT_SHIFT) {
+                operator != JavaTokenType.RIGHT_SHIFT &&
+                operator != JavaTokenType.UNSIGNED_RIGHT_SHIFT)
                 break;
-            }
 
             List<GreenElement> children = new ArrayList<>();
             children.add(left);
@@ -1757,6 +1905,7 @@ final class JavaGreenParser {
 
         if (tokenType == JavaTokenType.OPEN_PAREN && isCastExpressionStart())
             return parseCastExpression();
+
         if (tokenType == JavaTokenType.SWITCH_KEYWORD)
             return parseSwitchExpression();
 
@@ -1772,7 +1921,7 @@ final class JavaGreenParser {
         }
 
         expectSignificant(JavaTokenType.CLOSE_PAREN, children);
-        children.add(parseUnaryExpression());
+        children.add(isLambdaHeader() ? parseLambdaExpression() : parseUnaryExpression());
         return greenNode(JavaSyntaxKinds.CAST_EXPRESSION, children);
     }
 
@@ -1781,7 +1930,8 @@ final class JavaGreenParser {
         expectSignificant(JavaTokenType.SWITCH_KEYWORD, children);
         children.add(parseParenthesizedExpression());
         expectSignificant(JavaTokenType.OPEN_BRACE, children);
-        while (peekSignificantType() == JavaTokenType.CASE_KEYWORD || peekSignificantType() == JavaTokenType.DEFAULT_KEYWORD) {
+        while (peekSignificantType() == JavaTokenType.CASE_KEYWORD
+            || peekSignificantType() == JavaTokenType.DEFAULT_KEYWORD) {
             children.add(parseSwitchRule());
         }
 
@@ -1799,17 +1949,20 @@ final class JavaGreenParser {
                 expectSignificant(JavaTokenType.DOT, children);
                 if (matchSignificant(JavaTokenType.NEW_KEYWORD, children)) {
                     GreenNode preTypeArguments = parseOptionalTypeArguments();
-                    if (preTypeArguments != null)
+                    if (preTypeArguments != null) {
                         children.add(preTypeArguments);
+                    }
 
                     children.add(parseTypeReference());
                     GreenNode constructorTypeArguments = parseOptionalTypeArguments();
-                    if (constructorTypeArguments != null)
+                    if (constructorTypeArguments != null) {
                         children.add(constructorTypeArguments);
+                    }
 
                     children.add(parseArgumentList());
-                    if (peekSignificantType() == JavaTokenType.OPEN_BRACE)
+                    if (peekSignificantType() == JavaTokenType.OPEN_BRACE) {
                         children.add(parseAnonymousClassBody());
+                    }
 
                     expression = greenNode(JavaSyntaxKinds.CLASS_INSTANCE_CREATION_EXPRESSION, children);
                     continue;
@@ -1825,13 +1978,24 @@ final class JavaGreenParser {
                     continue;
                 }
 
+                GreenNode typedInvocation = parseOptionalTypedConstructorInvocationTarget(children);
+                if (typedInvocation != null) {
+                    expression = typedInvocation;
+                    continue;
+                }
+
                 GreenNode typeArguments = parseOptionalTypeArguments();
-                if (typeArguments != null)
+                if (typeArguments != null) {
                     children.add(typeArguments);
+                }
+
+                consumeTypeUseAnnotations(children);
 
                 List<GreenElement> nameChildren = new ArrayList<>();
-                if (consumeIdentifierLike(nameChildren) == null)
+                if (consumeIdentifierLike(nameChildren) == null) {
                     nameChildren.add(missingToken(JavaTokenType.IDENTIFIER));
+                }
+
                 children.add(greenNode(JavaSyntaxKinds.NAME_EXPRESSION, nameChildren));
 
                 if (peekSignificantType() == JavaTokenType.OPEN_PAREN) {
@@ -1840,6 +2004,7 @@ final class JavaGreenParser {
                 } else {
                     expression = greenNode(JavaSyntaxKinds.FIELD_ACCESS_EXPRESSION, children);
                 }
+
                 continue;
             }
 
@@ -1852,6 +2017,11 @@ final class JavaGreenParser {
             }
 
             if (tokenType == JavaTokenType.OPEN_BRACKET) {
+                if (isArrayConstructorMethodReferenceStart()) {
+                    expression = parseArrayConstructorMethodReferenceExpression(expression);
+                    continue;
+                }
+
                 List<GreenElement> children = new ArrayList<>();
                 children.add(expression);
                 expectSignificant(JavaTokenType.OPEN_BRACKET, children);
@@ -1880,6 +2050,94 @@ final class JavaGreenParser {
         return expression;
     }
 
+    /**
+     * Parses the target of an explicit constructor invocation with type arguments, such as {@code <T>super} or the
+     * {@code <T>this} after a qualifier (JLS 8.8.7.1). The invocation's arguments follow as a postfix. Returns
+     * {@code null} without consuming input when the type arguments do not precede {@code this} or {@code super}.
+     */
+    private GreenNode parseOptionalTypedConstructorInvocationTarget(List<GreenElement> children) {
+        ParserCheckpoint checkpoint = mark();
+        int childCount = children.size();
+        GreenNode typeArguments = parseOptionalTypeArguments();
+        JavaTokenType target = peekSignificantType();
+        if (typeArguments != null
+            && (target == JavaTokenType.THIS_KEYWORD || target == JavaTokenType.SUPER_KEYWORD)) {
+            children.add(typeArguments);
+            expectSignificant(target, children);
+            return greenNode(target == JavaTokenType.THIS_KEYWORD
+                ? JavaSyntaxKinds.THIS_EXPRESSION
+                : JavaSyntaxKinds.SUPER_EXPRESSION, children);
+        }
+
+        rollback(checkpoint);
+        children.subList(childCount, children.size()).clear();
+        return null;
+    }
+
+    /**
+     * Reports whether a method reference starts here whose receiver is a type that an expression cannot spell, such
+     * as {@code List<String>::size} or {@code int[]::clone} (JLS 15.13).
+     */
+    private boolean isTypeMethodReferenceStart() {
+        JavaTokenType first = peekSignificantType();
+        if (!isIdentifierLike(first) && !isPrimitiveTypeToken(first) && first != JavaTokenType.AT)
+            return false;
+
+        boolean typeSyntax = false;
+        for (int index = nextSignificantIndex(position); index >= 0; index = nextSignificantIndex(index + 1)) {
+            ActivityCheckpoint.poll(activityCheck);
+            JavaTokenType type = tokens.get(index).type();
+            if (type == JavaTokenType.DOUBLE_COLON)
+                return typeSyntax;
+
+            if (type == JavaTokenType.LEFT_ANGLED_BRACKET || type == JavaTokenType.OPEN_BRACKET
+                || type == JavaTokenType.AT) {
+                typeSyntax = true;
+            } else if (!isIdentifierLike(type) && !isPrimitiveTypeToken(type) && type != JavaTokenType.DOT
+                && type != JavaTokenType.COMMA && type != JavaTokenType.QUESTION_MARK
+                && type != JavaTokenType.AMPERSAND && type != JavaTokenType.EXTENDS_KEYWORD
+                && type != JavaTokenType.SUPER_KEYWORD && type != JavaTokenType.RIGHT_ANGLED_BRACKET
+                && type != JavaTokenType.RIGHT_SHIFT && type != JavaTokenType.UNSIGNED_RIGHT_SHIFT
+                && type != JavaTokenType.CLOSE_BRACKET)
+                return false;
+
+        }
+
+        return false;
+    }
+
+    private boolean isArrayConstructorMethodReferenceStart() {
+        int index = nextSignificantIndex(position);
+        boolean foundDimension = false;
+        while (index >= 0 && tokens.get(index).type() == JavaTokenType.OPEN_BRACKET) {
+            int closeIndex = nextSignificantIndex(index + 1);
+            if (closeIndex < 0 || tokens.get(closeIndex).type() != JavaTokenType.CLOSE_BRACKET)
+                return false;
+
+            foundDimension = true;
+            index = nextSignificantIndex(closeIndex + 1);
+        }
+
+        if (!foundDimension || index < 0 || tokens.get(index).type() != JavaTokenType.DOUBLE_COLON)
+            return false;
+
+        int memberIndex = nextSignificantIndex(index + 1);
+        return memberIndex >= 0 && tokens.get(memberIndex).type() == JavaTokenType.NEW_KEYWORD;
+    }
+
+    private GreenNode parseArrayConstructorMethodReferenceExpression(GreenNode expression) {
+        List<GreenElement> children = new ArrayList<>();
+        children.add(expression);
+        while (peekSignificantType() == JavaTokenType.OPEN_BRACKET) {
+            expectSignificant(JavaTokenType.OPEN_BRACKET, children);
+            expectSignificant(JavaTokenType.CLOSE_BRACKET, children);
+        }
+
+        expectSignificant(JavaTokenType.DOUBLE_COLON, children);
+        expectSignificant(JavaTokenType.NEW_KEYWORD, children);
+        return greenNode(JavaSyntaxKinds.METHOD_REFERENCE_EXPRESSION, children);
+    }
+
     private GreenNode parsePrimaryExpression() {
         JavaTokenType tokenType = peekSignificantType();
         if (tokenType == JavaTokenType.THIS_KEYWORD) {
@@ -1896,19 +2154,43 @@ final class JavaGreenParser {
 
         if (isLiteralToken(tokenType))
             return parseLiteral();
+
+        if (isBlockBodiedLambdaStart())
+            return parseLambdaExpression();
+
         if (tokenType == JavaTokenType.OPEN_PAREN)
             return parseParenthesizedExpression();
+
         if (tokenType == JavaTokenType.NEW_KEYWORD)
             return parseClassInstanceCreationOrArrayCreationExpression();
+
         if (tokenType == JavaTokenType.SWITCH_KEYWORD)
             return parseSwitchExpression();
+
         if (isClassLiteralStart())
             return parseClassLiteralExpression();
 
+        if (tokenType == JavaTokenType.LEFT_ANGLED_BRACKET) {
+            GreenNode invocation = parseOptionalTypedConstructorInvocationTarget(new ArrayList<>());
+            if (invocation != null)
+                return invocation;
+        }
+
+        if (isTypeMethodReferenceStart()) {
+            ParserCheckpoint checkpoint = mark();
+            GreenNode type = parseTypeReference();
+            if (peekSignificantType() == JavaTokenType.DOUBLE_COLON)
+                return parseMethodReferenceExpression(type);
+
+            rollback(checkpoint);
+        }
+
         if (isIdentifierLike(tokenType)) {
             List<GreenElement> nameChildren = new ArrayList<>();
-            if (consumeIdentifierLike(nameChildren) == null)
+            if (consumeIdentifierLike(nameChildren) == null) {
                 nameChildren.add(missingToken(JavaTokenType.IDENTIFIER));
+            }
+
             GreenNode nameExpression = greenNode(JavaSyntaxKinds.NAME_EXPRESSION, nameChildren);
             if (peekSignificantType() == JavaTokenType.OPEN_PAREN) {
                 List<GreenElement> children = new ArrayList<>();
@@ -1922,10 +2204,12 @@ final class JavaGreenParser {
 
         List<GreenElement> errorChildren = new ArrayList<>();
         consumeTrivia(errorChildren);
-        if (hasMoreTokens() && !isEof(peek()))
+        if (hasMoreTokens() && !isEof(peek())) {
             errorChildren.add(consumeToken());
-        else
+        } else {
             errorChildren.add(missingToken(JavaTokenType.IDENTIFIER));
+        }
+
         return greenNode(JavaSyntaxKinds.PRIMARY_EXPRESSION, errorChildren);
     }
 
@@ -1934,31 +2218,57 @@ final class JavaGreenParser {
         expectSignificant(JavaTokenType.NEW_KEYWORD, children);
 
         GreenNode preTypeArguments = parseOptionalTypeArguments();
-        if (preTypeArguments != null)
+        if (preTypeArguments != null) {
             children.add(preTypeArguments);
+        }
 
         children.add(parseTypeReference());
-        if (peekSignificantType() == JavaTokenType.OPEN_BRACKET || peekSignificantType() == JavaTokenType.OPEN_BRACE) {
-            while (matchSignificant(JavaTokenType.OPEN_BRACKET, children)) {
-                if (peekSignificantType() != JavaTokenType.CLOSE_BRACKET)
-                    children.add(parseExpression());
-                expectSignificant(JavaTokenType.CLOSE_BRACKET, children);
+        boolean hasDimensions = false;
+        while (matchArrayCreationDimensionStart(children)) {
+            hasDimensions = true;
+            if (peekSignificantType() != JavaTokenType.CLOSE_BRACKET) {
+                children.add(parseExpression());
             }
 
-            if (peekSignificantType() == JavaTokenType.OPEN_BRACE)
+            expectSignificant(JavaTokenType.CLOSE_BRACKET, children);
+        }
+
+        if (hasDimensions || peekSignificantType() == JavaTokenType.OPEN_BRACE) {
+            if (peekSignificantType() == JavaTokenType.OPEN_BRACE) {
                 children.add(parseArrayInitializerExpression());
+            }
+
             return greenNode(JavaSyntaxKinds.ARRAY_CREATION_EXPRESSION, children);
         }
 
         GreenNode constructorTypeArguments = parseOptionalTypeArguments();
-        if (constructorTypeArguments != null)
+        if (constructorTypeArguments != null) {
             children.add(constructorTypeArguments);
+        }
 
         children.add(parseArgumentList());
-        if (peekSignificantType() == JavaTokenType.OPEN_BRACE)
+        if (peekSignificantType() == JavaTokenType.OPEN_BRACE) {
             children.add(parseAnonymousClassBody());
+        }
 
         return greenNode(JavaSyntaxKinds.CLASS_INSTANCE_CREATION_EXPRESSION, children);
+    }
+
+    private boolean matchArrayCreationDimensionStart(List<GreenElement> children) {
+        JavaTokenType next = peekSignificantType();
+        if (next != JavaTokenType.AT)
+            return next == JavaTokenType.OPEN_BRACKET && matchSignificant(JavaTokenType.OPEN_BRACKET, children);
+
+        ParserCheckpoint checkpoint = mark();
+        List<GreenElement> start = new ArrayList<>();
+        consumeTypeUseAnnotations(start);
+        if (!matchSignificant(JavaTokenType.OPEN_BRACKET, start)) {
+            rollback(checkpoint);
+            return false;
+        }
+
+        children.addAll(start);
+        return true;
     }
 
     private GreenNode parseArrayInitializerExpression() {
@@ -1988,8 +2298,9 @@ final class JavaGreenParser {
                 continue;
 
             next = peekSignificantToken();
-            if (next != null && !isEof(next) && next.type() != JavaTokenType.CLOSE_BRACE)
+            if (next != null && !isEof(next) && next.type() != JavaTokenType.CLOSE_BRACE) {
                 children.add(missingToken(JavaTokenType.COMMA));
+            }
         }
 
         return greenNode(JavaSyntaxKinds.ARRAY_INITIALIZER_EXPRESSION, children);
@@ -2037,8 +2348,9 @@ final class JavaGreenParser {
                 continue;
 
             next = peekSignificantToken();
-            if (next != null && !isEof(next) && next.type() != JavaTokenType.CLOSE_PAREN)
+            if (next != null && !isEof(next) && next.type() != JavaTokenType.CLOSE_PAREN) {
                 children.add(missingToken(JavaTokenType.COMMA));
+            }
         }
 
         return greenNode(JavaSyntaxKinds.ARGUMENT_LIST, children);
@@ -2050,14 +2362,17 @@ final class JavaGreenParser {
         expectSignificant(JavaTokenType.DOUBLE_COLON, children);
 
         GreenNode typeArguments = parseOptionalTypeArguments();
-        if (typeArguments != null)
+        if (typeArguments != null) {
             children.add(typeArguments);
+        }
 
         if (matchSignificant(JavaTokenType.NEW_KEYWORD, children))
             return greenNode(JavaSyntaxKinds.METHOD_REFERENCE_EXPRESSION, children);
 
-        if (consumeIdentifierLike(children) == null)
+        if (consumeIdentifierLike(children) == null) {
             children.add(missingToken(JavaTokenType.IDENTIFIER));
+        }
+
         return greenNode(JavaSyntaxKinds.METHOD_REFERENCE_EXPRESSION, children);
     }
 
@@ -2096,8 +2411,9 @@ final class JavaGreenParser {
                 continue;
 
             next = peekSignificantToken();
-            if (next != null && !isEof(next) && next.type() != JavaTokenType.CLOSE_PAREN)
+            if (next != null && !isEof(next) && next.type() != JavaTokenType.CLOSE_PAREN) {
                 children.add(missingToken(JavaTokenType.COMMA));
+            }
         }
 
         return greenNode(JavaSyntaxKinds.LAMBDA_PARAMETERS, children);
@@ -2105,12 +2421,17 @@ final class JavaGreenParser {
 
     private GreenNode parseSimpleLambdaParameter() {
         List<GreenElement> children = new ArrayList<>();
-        if (consumeIdentifierLike(children) == null)
+        if (consumeIdentifierLike(children) == null) {
             children.add(missingToken(JavaTokenType.IDENTIFIER));
+        }
+
         return greenNode(JavaSyntaxKinds.LAMBDA_PARAMETER, children);
     }
 
     private GreenNode parseLambdaParameter() {
+        if (isLocalVariableDeclarationStart())
+            return parseParameter();
+
         List<GreenElement> children = new ArrayList<>();
         int parenDepth = 0;
         int bracketDepth = 0;
@@ -2129,9 +2450,8 @@ final class JavaGreenParser {
 
             JavaTokenType tokenType = token.type();
             if (parenDepth == 0 && bracketDepth == 0 && braceDepth == 0 && angleDepth == 0 &&
-                    (tokenType == JavaTokenType.COMMA || tokenType == JavaTokenType.CLOSE_PAREN)) {
+                (tokenType == JavaTokenType.COMMA || tokenType == JavaTokenType.CLOSE_PAREN))
                 break;
-            }
 
             children.add(consumeToken());
             consumedSignificant = true;
@@ -2152,8 +2472,10 @@ final class JavaGreenParser {
             angleDepth = adjustAngleDepthForToken(angleDepth, tokenType);
         }
 
-        if (!consumedSignificant)
+        if (!consumedSignificant) {
             children.add(missingToken(JavaTokenType.IDENTIFIER));
+        }
+
         return greenNode(JavaSyntaxKinds.LAMBDA_PARAMETER, children);
     }
 
@@ -2173,8 +2495,14 @@ final class JavaGreenParser {
         if (matchSignificant(JavaTokenType.UNDERSCORE_KEYWORD, children))
             return greenNode(JavaSyntaxKinds.PATTERN, children);
 
+        int prefixStart = children.size();
         consumeModifiersAndAnnotations(children, JavaGreenParser::isParameterOrLocalModifier);
+        int typeIndex = children.size();
         children.add(parseTypeReference());
+        if (peekSignificantType() == JavaTokenType.OPEN_PAREN) {
+            rejectRecordPatternAnnotations(children, prefixStart, typeIndex);
+        }
+
         if (matchSignificant(JavaTokenType.OPEN_PAREN, children)) {
             while (hasMoreTokens()) {
                 consumeTrivia(children);
@@ -2189,14 +2517,22 @@ final class JavaGreenParser {
                     break;
                 }
 
-                children.add(parsePattern());
+                ParserCheckpoint checkpoint = mark();
+                GreenNode component = parsePattern();
+                if (!madeProgress(checkpoint)) {
+                    children.add(missingToken(JavaTokenType.CLOSE_PAREN));
+                    break;
+                }
+
+                children.add(component);
                 consumeTrivia(children);
                 if (matchSignificant(JavaTokenType.COMMA, children))
                     continue;
 
                 next = peekSignificantToken();
-                if (next != null && !isEof(next) && next.type() != JavaTokenType.CLOSE_PAREN)
+                if (next != null && !isEof(next) && next.type() != JavaTokenType.CLOSE_PAREN) {
                     children.add(missingToken(JavaTokenType.COMMA));
+                }
             }
         } else {
             consumeIdentifierLike(children);
@@ -2205,82 +2541,161 @@ final class JavaGreenParser {
         return greenNode(JavaSyntaxKinds.PATTERN, children);
     }
 
+    /**
+     * javac's parser rejects annotations on a record pattern, including those in its type arguments.
+     */
+    private void rejectRecordPatternAnnotations(List<GreenElement> children, int prefixStart, int typeIndex) {
+        for (int index = prefixStart; index <= typeIndex; index++) {
+            GreenElement element = children.get(index);
+            if (element.kind().equals(JavaSyntaxKinds.ANNOTATION)
+                || index == typeIndex && containsKind(element, JavaSyntaxKinds.ANNOTATION)) {
+                children.set(index, errorNode(element));
+            }
+        }
+    }
+
     private boolean isPatternStart() {
-        int marker = position;
-        parsePattern();
+        ParserCheckpoint checkpoint = mark();
+        int marker = checkpoint.position();
+        boolean recovered;
+        if (peekSignificantType() == JavaTokenType.OPEN_PAREN) {
+            matchSignificant(JavaTokenType.OPEN_PAREN, new ArrayList<>());
+            int before = recoveries;
+            parsePattern();
+            recovered = recoveries != before || !matchSignificant(JavaTokenType.CLOSE_PAREN, new ArrayList<>());
+        } else {
+            int before = recoveries;
+            parsePattern();
+            recovered = recoveries != before;
+        }
+
         boolean consumed = position > marker;
+        int significantTokens = 0;
+        for (int index = marker; index < position; index++) {
+            ActivityCheckpoint.poll(activityCheck);
+
+            Token<JavaTokenType> token = tokens.get(index);
+            if (!isTrivia(token) && !isEof(token)) {
+                significantTokens++;
+            }
+        }
+
         JavaTokenType terminator = peekSignificantType();
-        boolean looksLikePattern = consumed &&
-                (terminator == JavaTokenType.WHEN_KEYWORD ||
-                        terminator == JavaTokenType.COMMA ||
-                        terminator == JavaTokenType.COLON ||
-                        terminator == JavaTokenType.ARROW);
-        position = marker;
+        boolean looksLikePattern = consumed && !recovered && significantTokens > 1 &&
+            (terminator == JavaTokenType.WHEN_KEYWORD ||
+                terminator == JavaTokenType.COMMA ||
+                terminator == JavaTokenType.COLON ||
+                terminator == JavaTokenType.ARROW);
+        if (looksLikePattern) {
+            JavaTokenType previous = null;
+            JavaTokenType last = null;
+            for (int index = marker; index < position; index++) {
+                ActivityCheckpoint.poll(activityCheck);
+
+                Token<JavaTokenType> token = tokens.get(index);
+                if (isTrivia(token) || isEof(token))
+                    continue;
+
+                previous = last;
+                last = token.type();
+            }
+
+            // A qualified constant such as ColorSpace.TYPE_RGB is a case
+            // expression. parseTypeReference can consume the whole qualified
+            // name while probing, but there is no binding identifier after it.
+
+            if (previous == JavaTokenType.DOT) {
+                looksLikePattern = false;
+            }
+        }
+
+        rollback(checkpoint);
         return looksLikePattern;
     }
 
     private GreenNode parseAnonymousClassBody() {
-        List<GreenElement> children = new ArrayList<>();
-        expectSignificant(JavaTokenType.OPEN_BRACE, children);
-        int depth = 1;
-        while (hasMoreTokens()) {
-            Token<JavaTokenType> token = peek();
-            if (isTrivia(token)) {
-                children.add(consumeToken());
-                continue;
-            }
-
-            if (isEof(token)) {
-                children.add(missingToken(JavaTokenType.CLOSE_BRACE));
-                break;
-            }
-
-            JavaTokenType tokenType = token.type();
-            children.add(consumeToken());
-            if (tokenType == JavaTokenType.OPEN_BRACE) {
-                depth++;
-            } else if (tokenType == JavaTokenType.CLOSE_BRACE) {
-                depth--;
-                if (depth == 0)
-                    break;
-            }
-        }
-
-        return greenNode(JavaSyntaxKinds.ANONYMOUS_CLASS_BODY, children);
+        return parseTypeBody(JavaSyntaxKinds.ANONYMOUS_CLASS_BODY, JavaSyntaxKinds.TYPE_MEMBER, null, false, true);
     }
 
     private boolean isCastExpressionStart() {
-        int marker = position;
+        ParserCheckpoint checkpoint = mark();
         List<GreenElement> probe = new ArrayList<>();
         if (!matchSignificant(JavaTokenType.OPEN_PAREN, probe)) {
-            position = marker;
+            rollback(checkpoint);
             return false;
         }
 
+        boolean primitiveType = isPrimitiveTypeToken(peekSignificantType())
+            && peekSignificantTypeAfter(1) == JavaTokenType.CLOSE_PAREN;
         parseTypeReference();
         while (matchSignificant(JavaTokenType.AMPERSAND, probe)) {
             parseTypeReference();
         }
 
-        boolean hasClosingParen = peekSignificantType() == JavaTokenType.CLOSE_PAREN;
-        if (hasClosingParen)
-            consumeToken();
+        boolean hasClosingParen = matchSignificant(JavaTokenType.CLOSE_PAREN, probe);
 
         JavaTokenType next = peekSignificantType();
-        boolean canStartTarget = hasClosingParen && canStartUnaryExpression(next);
-        position = marker;
+        boolean signedOperand = next == JavaTokenType.PLUS || next == JavaTokenType.MINUS
+            || next == JavaTokenType.PLUS_PLUS || next == JavaTokenType.MINUS_MINUS;
+        boolean canStartTarget = hasClosingParen && canStartUnaryExpression(next) && (primitiveType || !signedOperand);
+        rollback(checkpoint);
         return canStartTarget;
+    }
+
+    /**
+     * Parses a switch label or guard, where the rule arrow follows the expression. As in javac, a lambda can still
+     * appear inside the expression's arguments, which {@link #parseExpression()} parses.
+     */
+    private GreenNode parseWithoutLambdaOperands(Supplier<GreenNode> parser) {
+        boolean previous = lambdaOperandsAllowed;
+        lambdaOperandsAllowed = false;
+        try {
+            return parser.get();
+        } finally {
+            lambdaOperandsAllowed = previous;
+        }
+    }
+
+    private boolean isBlockBodiedLambdaStart() {
+        if (!lambdaOperandsAllowed || !isLambdaHeader())
+            return false;
+
+        int index = nextSignificantIndex(position);
+        if (tokens.get(index).type() == JavaTokenType.OPEN_PAREN) {
+            int depth = 0;
+            for (; index >= 0; index = nextSignificantIndex(index + 1)) {
+                JavaTokenType type = tokens.get(index).type();
+                if (type == JavaTokenType.OPEN_PAREN) {
+                    depth++;
+                } else if (type == JavaTokenType.CLOSE_PAREN && --depth == 0)
+                    break;
+
+            }
+
+            if (index < 0)
+                return false;
+        }
+
+        int arrow = nextSignificantIndex(index + 1);
+        if (arrow < 0 || tokens.get(arrow).type() != JavaTokenType.ARROW)
+            return false;
+
+        int body = nextSignificantIndex(arrow + 1);
+        return body >= 0 && tokens.get(body).type() == JavaTokenType.OPEN_BRACE;
     }
 
     private boolean isLambdaHeader() {
         if (isIdentifierLike(peekSignificantType()) && peekSignificantTypeAfter(1) == JavaTokenType.ARROW)
             return true;
+
         if (peekSignificantType() != JavaTokenType.OPEN_PAREN)
             return false;
 
         int index = nextSignificantIndex(position);
         int depth = 0;
         while (index >= 0 && index < tokens.size()) {
+            ActivityCheckpoint.poll(activityCheck);
+
             Token<JavaTokenType> token = tokens.get(index);
             if (isEof(token))
                 return false;
@@ -2302,6 +2717,19 @@ final class JavaGreenParser {
         return false;
     }
 
+    /**
+     * Checks for a receiver parameter name, {@code this} or a qualified {@code Outer.this}, after its type.
+     */
+    private boolean isReceiverNameStart() {
+        int offset = 0;
+        while (isIdentifierLike(peekSignificantTypeAfter(offset))
+            && peekSignificantTypeAfter(offset + 1) == JavaTokenType.DOT) {
+            offset += 2;
+        }
+
+        return peekSignificantTypeAfter(offset) == JavaTokenType.THIS_KEYWORD;
+    }
+
     private JavaTokenType peekSignificantTypeAfter(int offset) {
         int index = nextSignificantIndex(position);
         int remaining = offset;
@@ -2314,9 +2742,9 @@ final class JavaGreenParser {
     }
 
     private boolean isClassLiteralStart() {
-        int marker = position;
+        ParserCheckpoint checkpoint = mark();
         parseTypeReference();
-        boolean consumedType = position > marker;
+        boolean consumedType = position > checkpoint.position();
         int currentIndex = nextSignificantIndex(position);
         JavaTokenType currentType = currentIndex < 0 ? null : tokens.get(currentIndex).type();
         int previousIndex = currentIndex < 0 ? -1 : previousSignificantIndex(currentIndex - 1);
@@ -2324,11 +2752,10 @@ final class JavaGreenParser {
 
         int classAfterDotIndex = currentType == JavaTokenType.DOT ? nextSignificantIndex(currentIndex + 1) : -1;
         JavaTokenType classAfterDotType = classAfterDotIndex < 0 ? null : tokens.get(classAfterDotIndex).type();
-        boolean isClassLiteral = consumedType && (
-                (currentType == JavaTokenType.DOT && classAfterDotType == JavaTokenType.CLASS_KEYWORD) ||
-                        (currentType == JavaTokenType.CLASS_KEYWORD && previousType == JavaTokenType.DOT)
-        );
-        position = marker;
+        boolean isClassLiteral = consumedType
+            && ((currentType == JavaTokenType.DOT && classAfterDotType == JavaTokenType.CLASS_KEYWORD) ||
+                (currentType == JavaTokenType.CLASS_KEYWORD && previousType == JavaTokenType.DOT));
+        rollback(checkpoint);
         return isClassLiteral;
     }
 
@@ -2356,7 +2783,7 @@ final class JavaGreenParser {
     }
 
     private GreenNode parseStatement() {
-        int checkpoint = mark();
+        ParserCheckpoint checkpoint = mark();
         GreenNode statement = parseStatementCore();
         if (madeProgress(checkpoint))
             return statement;
@@ -2369,6 +2796,16 @@ final class JavaGreenParser {
         JavaTokenType tokenType = peekSignificantType();
         if (tokenType == null)
             return greenNode(JavaSyntaxKinds.STATEMENT, List.of());
+
+        if (tokenType == JavaTokenType.CLASS_KEYWORD || tokenType == JavaTokenType.INTERFACE_KEYWORD
+            || tokenType == JavaTokenType.ENUM_KEYWORD || tokenType == JavaTokenType.RECORD_KEYWORD
+            || tokenType == JavaTokenType.AT_INTERFACE_KEYWORD
+            || tokenType == JavaTokenType.AT || tokenType == JavaTokenType.ABSTRACT_KEYWORD
+            || tokenType == JavaTokenType.FINAL_KEYWORD || tokenType == JavaTokenType.STRICTFP_KEYWORD) {
+            GreenNode localType = parseOptionalTopLevelTypeDeclaration();
+            if (localType != null)
+                return localType;
+        }
 
         return switch (tokenType) {
             case SEMICOLON -> parseEmptyStatement();
@@ -2387,13 +2824,11 @@ final class JavaGreenParser {
             case ASSERT_KEYWORD -> parseAssertStatement();
             case YIELD_KEYWORD -> parseYieldStatement();
             default -> {
-                if (isLabeledStatementStart()) {
+                if (isLabeledStatementStart())
                     yield parseLabeledStatement();
-                }
 
-                if (isLocalVariableDeclarationStart()) {
+                if (isLocalVariableDeclarationStart())
                     yield parseLocalVariableDeclarationStatement(true);
-                }
 
                 yield parseExpressionStatement();
             }
@@ -2418,15 +2853,16 @@ final class JavaGreenParser {
 
     private boolean isLocalVariableDeclarationStart() {
         JavaTokenType tokenType = peekSignificantType();
-        if (tokenType == JavaTokenType.VAR_KEYWORD || tokenType == JavaTokenType.AT || isParameterOrLocalModifier(tokenType))
+        if (tokenType == JavaTokenType.VAR_KEYWORD && isIdentifierLike(peekSignificantTypeAfter(1))
+            || tokenType == JavaTokenType.AT || isParameterOrLocalModifier(tokenType))
             return true;
 
         // Prevent expression starters (e.g. 'new') from being misclassified as
         // local variable declarations.
-        if (!(tokenType == JavaTokenType.AT || isPrimitiveTypeToken(tokenType) || isIdentifierLike(tokenType)))
+        if (!(isPrimitiveTypeToken(tokenType) || isIdentifierLike(tokenType)))
             return false;
 
-        int checkpoint = mark();
+        ParserCheckpoint checkpoint = mark();
         parseTypeReference();
         boolean consumedType = madeProgress(checkpoint);
         Token<JavaTokenType> afterType = peekSignificantToken();
@@ -2452,31 +2888,46 @@ final class JavaGreenParser {
         List<GreenElement> children = new ArrayList<>();
         consumeModifiersAndAnnotations(children, JavaGreenParser::isParameterOrLocalModifier);
 
-        if (peekSignificantType() == JavaTokenType.VAR_KEYWORD) {
+        boolean varType = peekSignificantType() == JavaTokenType.VAR_KEYWORD
+            && isIdentifierLike(peekSignificantTypeAfter(1));
+        if (varType) {
             expectSignificant(JavaTokenType.VAR_KEYWORD, children);
         } else {
-            children.add(parseTypeReference());
+            GreenNode type = parseTypeReference();
+            boolean varArray = startsWithVar(type)
+                && containsKind(type, JavaSyntaxKinds.tokenKind(JavaTokenType.OPEN_BRACKET));
+            children.add(varArray ? errorNode(type) : type);
         }
 
         List<GreenElement> nameTokens = new ArrayList<>();
-        if (consumeIdentifierLike(nameTokens) == null)
+        if (consumeIdentifierLike(nameTokens) == null) {
             nameTokens.add(missingToken(JavaTokenType.IDENTIFIER));
-        children.add(parseVariableDeclaratorFromNameTokens(nameTokens));
-
-        while (matchSignificant(JavaTokenType.COMMA, children)) {
-            children.add(parseVariableDeclarator());
         }
 
-        if (requireSemicolon || peekSignificantType() == JavaTokenType.SEMICOLON)
+        JavaTokenType afterName = peekSignificantType();
+        boolean varDimensions = varType
+            && (afterName == JavaTokenType.OPEN_BRACKET || afterName == JavaTokenType.AT);
+        GreenNode declarator = parseVariableDeclaratorFromNameTokens(nameTokens);
+        children.add(varDimensions ? errorNode(declarator) : declarator);
+
+        while (matchSignificant(JavaTokenType.COMMA, children)) {
+            GreenNode next = parseVariableDeclarator();
+            children.add(varType ? errorNode(next) : next);
+        }
+
+        if (requireSemicolon) {
             expectSignificant(JavaTokenType.SEMICOLON, children);
+        }
 
         return greenNode(JavaSyntaxKinds.LOCAL_VARIABLE_DECLARATION_STATEMENT, children);
     }
 
     private GreenNode parseLabeledStatement() {
         List<GreenElement> children = new ArrayList<>();
-        if (consumeIdentifierLike(children) == null)
+        if (consumeIdentifierLike(children) == null) {
             children.add(missingToken(JavaTokenType.IDENTIFIER));
+        }
+
         expectSignificant(JavaTokenType.COLON, children);
         children.add(parseStatement());
         return greenNode(JavaSyntaxKinds.LABELED_STATEMENT, children);
@@ -2494,8 +2945,9 @@ final class JavaGreenParser {
         List<GreenElement> children = new ArrayList<>();
         expectSignificant(JavaTokenType.ASSERT_KEYWORD, children);
         children.add(parseExpression());
-        if (matchSignificant(JavaTokenType.COLON, children))
+        if (matchSignificant(JavaTokenType.COLON, children)) {
             children.add(parseExpression());
+        }
 
         expectSignificant(JavaTokenType.SEMICOLON, children);
         return greenNode(JavaSyntaxKinds.ASSERT_STATEMENT, children);
@@ -2528,8 +2980,9 @@ final class JavaGreenParser {
     private GreenNode parseReturnStatement() {
         List<GreenElement> children = new ArrayList<>();
         expectSignificant(JavaTokenType.RETURN_KEYWORD, children);
-        if (peekSignificantType() != JavaTokenType.SEMICOLON)
+        if (peekSignificantType() != JavaTokenType.SEMICOLON) {
             children.add(parseExpression());
+        }
 
         expectSignificant(JavaTokenType.SEMICOLON, children);
         return greenNode(JavaSyntaxKinds.RETURN_STATEMENT, children);
@@ -2567,8 +3020,9 @@ final class JavaGreenParser {
                     continue;
 
                 next = peekSignificantToken();
-                if (next != null && !isEof(next) && next.type() != JavaTokenType.CLOSE_PAREN)
+                if (next != null && !isEof(next) && next.type() != JavaTokenType.CLOSE_PAREN) {
                     children.add(missingToken(JavaTokenType.SEMICOLON));
+                }
             }
         }
 
@@ -2591,6 +3045,7 @@ final class JavaGreenParser {
         } else {
             children.add(parseExpression());
         }
+
         return greenNode(JavaSyntaxKinds.TRY_RESOURCE, children);
     }
 
@@ -2638,7 +3093,7 @@ final class JavaGreenParser {
     private GreenNode parseBasicForStatement() {
         List<GreenElement> children = new ArrayList<>();
         if (peekSignificantType() == JavaTokenType.SEMICOLON) {
-            children.add(consumeToken());
+            expectSignificant(JavaTokenType.SEMICOLON, children);
         } else if (isLocalVariableDeclarationStart()) {
             children.add(parseLocalVariableDeclarationStatement(true));
         } else {
@@ -2650,8 +3105,10 @@ final class JavaGreenParser {
             expectSignificant(JavaTokenType.SEMICOLON, children);
         }
 
-        if (peekSignificantType() != JavaTokenType.SEMICOLON)
+        if (peekSignificantType() != JavaTokenType.SEMICOLON) {
             children.add(parseExpression());
+        }
+
         expectSignificant(JavaTokenType.SEMICOLON, children);
 
         if (peekSignificantType() != JavaTokenType.CLOSE_PAREN) {
@@ -2673,14 +3130,18 @@ final class JavaGreenParser {
         int braceDepth = 0;
         int angleDepth = 0;
         while (index < tokens.size()) {
+            ActivityCheckpoint.poll(activityCheck);
+
             Token<JavaTokenType> token = tokens.get(index++);
             if (isTrivia(token))
                 continue;
+
             if (isEof(token))
                 break;
 
             JavaTokenType tokenType = token.type();
-            if (tokenType == JavaTokenType.CLOSE_PAREN && parenDepth == 0 && bracketDepth == 0 && braceDepth == 0 && angleDepth == 0)
+            if (tokenType == JavaTokenType.CLOSE_PAREN && parenDepth == 0 && bracketDepth == 0 && braceDepth == 0
+                && angleDepth == 0)
                 return false;
 
             if (tokenType == JavaTokenType.OPEN_PAREN) {
@@ -2711,6 +3172,7 @@ final class JavaGreenParser {
             if (parenDepth == 0 && bracketDepth == 0 && braceDepth == 0 && angleDepth == 0) {
                 if (tokenType == JavaTokenType.SEMICOLON)
                     return false;
+
                 if (tokenType == JavaTokenType.COLON)
                     return true;
             }
@@ -2811,7 +3273,10 @@ final class JavaGreenParser {
         if (isPatternStart()) {
             children.add(parsePattern());
         } else {
-            children.add(parseExpression());
+            // A single identifier followed by the rule arrow is an enum/name case
+            // constant, not a lambda header. Case constants cannot be assignment or
+            // lambda expressions, so stop at the conditional-expression grammar here.
+            children.add(parseWithoutLambdaOperands(this::parseConditionalExpression));
         }
 
         if (matchSignificant(JavaTokenType.WHEN_KEYWORD, children)) {
@@ -2823,7 +3288,7 @@ final class JavaGreenParser {
 
     private GreenNode parsePatternGuard() {
         List<GreenElement> children = new ArrayList<>();
-        children.add(parseExpression());
+        children.add(parseWithoutLambdaOperands(this::parseConditionalExpression));
         return greenNode(JavaSyntaxKinds.PATTERN_GUARD, children);
     }
 
@@ -2874,8 +3339,8 @@ final class JavaGreenParser {
 
     private static boolean isSwitchRuleBoundaryToken(JavaTokenType tokenType) {
         return tokenType == JavaTokenType.CASE_KEYWORD ||
-                tokenType == JavaTokenType.DEFAULT_KEYWORD ||
-                tokenType == JavaTokenType.CLOSE_BRACE;
+            tokenType == JavaTokenType.DEFAULT_KEYWORD ||
+            tokenType == JavaTokenType.CLOSE_BRACE;
     }
 
     private static boolean isTypeReferenceFollowToken(JavaTokenType tokenType) {
@@ -2884,10 +3349,10 @@ final class JavaGreenParser {
 
     private static boolean isHardStatementBoundaryToken(JavaTokenType tokenType) {
         return tokenType == null ||
-                tokenType == JavaTokenType.EOF ||
-                tokenType == JavaTokenType.CLOSE_BRACE ||
-                tokenType == JavaTokenType.CASE_KEYWORD ||
-                tokenType == JavaTokenType.DEFAULT_KEYWORD;
+            tokenType == JavaTokenType.EOF ||
+            tokenType == JavaTokenType.CLOSE_BRACE ||
+            tokenType == JavaTokenType.CASE_KEYWORD ||
+            tokenType == JavaTokenType.DEFAULT_KEYWORD;
     }
 
     private GreenNode parseAnnotation() {
@@ -2905,8 +3370,9 @@ final class JavaGreenParser {
     private GreenNode parseQualifiedName() {
         List<GreenElement> children = new ArrayList<>();
 
-        if (consumeIdentifierLike(children) == null)
+        if (consumeIdentifierLike(children) == null) {
             children.add(missingToken(JavaTokenType.IDENTIFIER));
+        }
 
         while (matchSignificant(JavaTokenType.DOT, children)) {
             if (consumeIdentifierLike(children) != null)
@@ -2922,8 +3388,9 @@ final class JavaGreenParser {
     private GreenNode parseImportTarget() {
         List<GreenElement> children = new ArrayList<>();
 
-        if (consumeIdentifierLike(children) == null)
+        if (consumeIdentifierLike(children) == null) {
             children.add(missingToken(JavaTokenType.IDENTIFIER));
+        }
 
         while (matchSignificant(JavaTokenType.DOT, children)) {
             if (matchSignificant(JavaTokenType.STAR, children))
@@ -2941,9 +3408,29 @@ final class JavaGreenParser {
 
     private List<GreenElement> parseTypeDeclarationPrefix() {
         List<GreenElement> prefix = new ArrayList<>();
-        consumeModifiersAndAnnotations(prefix, JavaGreenParser::isTypeDeclarationModifier);
+        do {
+            consumeModifiersAndAnnotations(prefix, JavaGreenParser::isTypeDeclarationModifier);
+        } while (matchNonSealedModifier(prefix));
 
         return prefix;
+    }
+
+    private boolean matchNonSealedModifier(List<GreenElement> prefix) {
+        if (position + 2 >= tokens.size())
+            return false;
+
+        Token<JavaTokenType> non = tokens.get(position);
+        Token<JavaTokenType> hyphen = tokens.get(position + 1);
+        Token<JavaTokenType> sealed = tokens.get(position + 2);
+        if (non.type() != JavaTokenType.IDENTIFIER || hyphen.type() != JavaTokenType.MINUS
+            || sealed.type() != JavaTokenType.SEALED_KEYWORD || non.endOffset() != hyphen.pos()
+            || hyphen.endOffset() != sealed.pos() || !"non".equals(JavaUnicodeEscapes.translate(non.lexeme())))
+            return false;
+
+        prefix.add(greenToken(JavaSyntaxKinds.tokenKind(JavaTokenType.NON_SEALED_KEYWORD),
+            non.lexeme() + hyphen.lexeme() + sealed.lexeme()));
+        position += 3;
+        return true;
     }
 
     private List<GreenElement> parseMemberPrefix() {
@@ -2951,13 +3438,17 @@ final class JavaGreenParser {
         consumeModifiersAndAnnotations(prefix, JavaGreenParser::isMemberModifier);
 
         GreenNode typeParameters = parseOptionalTypeParameters();
-        if (typeParameters != null)
+        if (typeParameters != null) {
             prefix.add(typeParameters);
+        }
 
         return prefix;
     }
 
-    private void consumeModifiersAndAnnotations(List<GreenElement> children, Predicate<JavaTokenType> modifierPredicate) {
+    private void consumeModifiersAndAnnotations(
+        List<GreenElement> children,
+        Predicate<JavaTokenType> modifierPredicate
+    ) {
         consumeTrivia(children);
         boolean consumed;
         do {
@@ -2969,6 +3460,50 @@ final class JavaGreenParser {
                 consumed = true;
             }
         } while (consumed);
+
+    }
+
+    /**
+     * Consumes the name of a type or type parameter. javac's parser rejects a restricted identifier there (JLS 3.9).
+     */
+    private Token<JavaTokenType> consumeTypeName(List<GreenElement> children) {
+        Token<JavaTokenType> name = consumeIdentifierLike(children);
+        if (name == null) {
+            children.add(missingToken(JavaTokenType.IDENTIFIER));
+        } else if (RESTRICTED_TYPE_NAMES.contains(name.type())) {
+            children.add(errorNode(children.removeLast()));
+        }
+
+        return name;
+    }
+
+    private GreenNode errorNode(GreenElement element) {
+        return greenNode(JavaSyntaxKinds.ERROR, new ArrayList<>(List.of(element)));
+    }
+
+    private static boolean containsKind(GreenElement element, SyntaxKind kind) {
+        if (element.kind().equals(kind))
+            return true;
+
+        return element instanceof GreenNode node
+            && node.children().stream().anyMatch(child -> containsKind(child, kind));
+    }
+
+    private static boolean startsWithVar(GreenElement element) {
+        if (element instanceof GreenToken token)
+            return "var".equals(token.text());
+
+        if (!(element instanceof GreenNode node))
+            return false;
+
+        for (GreenElement child : node.children()) {
+            if (child instanceof GreenToken token && (token.text().isBlank() || token.text().startsWith("/")))
+                continue;
+
+            return startsWithVar(child);
+        }
+
+        return false;
     }
 
     private Token<JavaTokenType> consumeIdentifierLike(List<GreenElement> children) {
@@ -2985,8 +3520,13 @@ final class JavaGreenParser {
     }
 
     private GreenElement consumeToken() {
+        ActivityCheckpoint.poll(activityCheck);
+
         Token<JavaTokenType> token = tokens.get(position++);
-        return greenToken(kindForToken(token), token.lexeme());
+        GreenElement element = greenToken(kindForToken(token), token.lexeme());
+        return token.flags().contains(TokenFlag.ERROR)
+            ? greenNode(JavaSyntaxKinds.LEXICAL_ERROR, new ArrayList<>(List.of(element)))
+            : element;
     }
 
     private SyntaxKind kindForToken(Token<JavaTokenType> token) {
@@ -3002,12 +3542,13 @@ final class JavaGreenParser {
     }
 
     private GreenElement missingToken(JavaTokenType expected) {
+        recoveries++;
         return greenToken(JavaSyntaxKinds.missingTokenKind(expected), "");
     }
 
     private static boolean isIdentifierLike(JavaTokenType tokenType) {
         return tokenType == JavaTokenType.IDENTIFIER ||
-                (tokenType != null && CONTEXTUAL_IDENTIFIER_TOKENS.contains(tokenType));
+            (tokenType != null && CONTEXTUAL_IDENTIFIER_TOKENS.contains(tokenType));
     }
 
     private static boolean isTypeDeclarationModifier(JavaTokenType tokenType) {
@@ -3036,44 +3577,50 @@ final class JavaGreenParser {
 
     private static boolean isUnaryPrefixOperator(JavaTokenType tokenType) {
         return tokenType == JavaTokenType.PLUS_PLUS ||
-                tokenType == JavaTokenType.MINUS_MINUS ||
-                tokenType == JavaTokenType.TILDA ||
-                tokenType == JavaTokenType.PLUS ||
-                tokenType == JavaTokenType.MINUS ||
-                tokenType == JavaTokenType.EXCLAMATION_MARK;
+            tokenType == JavaTokenType.MINUS_MINUS ||
+            tokenType == JavaTokenType.TILDA ||
+            tokenType == JavaTokenType.PLUS ||
+            tokenType == JavaTokenType.MINUS ||
+            tokenType == JavaTokenType.EXCLAMATION_MARK;
     }
 
     private static boolean canStartUnaryExpression(JavaTokenType tokenType) {
         return tokenType == JavaTokenType.OPEN_PAREN ||
-                tokenType == JavaTokenType.NEW_KEYWORD ||
-                tokenType == JavaTokenType.THIS_KEYWORD ||
-                tokenType == JavaTokenType.SUPER_KEYWORD ||
-                tokenType == JavaTokenType.SWITCH_KEYWORD ||
-                tokenType == JavaTokenType.AT ||
-                isIdentifierLike(tokenType) ||
-                isPrimitiveTypeToken(tokenType) ||
-                tokenType == JavaTokenType.VOID_KEYWORD ||
-                isLiteralToken(tokenType) ||
-                isUnaryPrefixOperator(tokenType);
+            tokenType == JavaTokenType.NEW_KEYWORD ||
+            tokenType == JavaTokenType.THIS_KEYWORD ||
+            tokenType == JavaTokenType.SUPER_KEYWORD ||
+            tokenType == JavaTokenType.SWITCH_KEYWORD ||
+            tokenType == JavaTokenType.AT ||
+            isIdentifierLike(tokenType) ||
+            isPrimitiveTypeToken(tokenType) ||
+            tokenType == JavaTokenType.VOID_KEYWORD ||
+            isLiteralToken(tokenType) ||
+            isUnaryPrefixOperator(tokenType);
     }
 
-    private int mark() {
-        return position;
+    private ParserCheckpoint mark() {
+        return new ParserCheckpoint(position, pendingTypeArgumentClosers);
     }
 
-    private void rollback(int checkpoint) {
-        position = checkpoint;
+    private void rollback(ParserCheckpoint checkpoint) {
+        position = checkpoint.position();
+        pendingTypeArgumentClosers = checkpoint.pendingTypeArgumentClosers();
     }
 
-    private boolean madeProgress(int checkpoint) {
-        return position > checkpoint;
+    private boolean madeProgress(ParserCheckpoint checkpoint) {
+        return position > checkpoint.position()
+            || pendingTypeArgumentClosers != checkpoint.pendingTypeArgumentClosers();
+    }
+
+    private record ParserCheckpoint(int position, int pendingTypeArgumentClosers) {
     }
 
     private GreenNode recoverExpressionNode() {
         List<GreenElement> children = new ArrayList<>();
         boolean consumed = synchronizeToFollowSet(children, EXPRESSION_FOLLOW_SET);
-        if (!consumed)
+        if (!consumed) {
             children.add(missingToken(JavaTokenType.IDENTIFIER));
+        }
 
         return greenNode(JavaSyntaxKinds.EXPRESSION, children);
     }
@@ -3081,8 +3628,9 @@ final class JavaGreenParser {
     private GreenNode recoverTypeReferenceNode() {
         List<GreenElement> children = new ArrayList<>();
         boolean consumed = synchronizeToFollowSet(children, TYPE_REFERENCE_FOLLOW_SET, true);
-        if (!consumed)
+        if (!consumed) {
             children.add(missingToken(JavaTokenType.IDENTIFIER));
+        }
 
         return greenNode(JavaSyntaxKinds.TYPE_REFERENCE, children);
     }
@@ -3096,7 +3644,7 @@ final class JavaGreenParser {
                 matchSignificant(JavaTokenType.SEMICOLON, children);
             } else if (isHardStatementBoundaryToken(tokenType)) {
                 children.add(missingToken(JavaTokenType.SEMICOLON));
-            } else if (tokenType != null && tokenType != JavaTokenType.EOF) {
+            } else if (tokenType != JavaTokenType.EOF) {
                 children.add(consumeToken());
             } else {
                 children.add(missingToken(JavaTokenType.SEMICOLON));
@@ -3127,7 +3675,11 @@ final class JavaGreenParser {
         return synchronizeToFollowSet(children, followSet, false);
     }
 
-    private boolean synchronizeToFollowSet(List<GreenElement> children, Set<JavaTokenType> followSet, boolean trackAngleDepth) {
+    private boolean synchronizeToFollowSet(
+        List<GreenElement> children,
+        Set<JavaTokenType> followSet,
+        boolean trackAngleDepth
+    ) {
         int parenDepth = 0;
         int bracketDepth = 0;
         int braceDepth = 0;
@@ -3146,9 +3698,9 @@ final class JavaGreenParser {
 
             JavaTokenType tokenType = token.type();
             boolean atRecoveryBoundary = parenDepth == 0 &&
-                    bracketDepth == 0 &&
-                    braceDepth == 0 &&
-                    (!trackAngleDepth || angleDepth == 0);
+                bracketDepth == 0 &&
+                braceDepth == 0 &&
+                (!trackAngleDepth || angleDepth == 0);
             if (atRecoveryBoundary && followSet.contains(tokenType))
                 break;
 
@@ -3168,14 +3720,22 @@ final class JavaGreenParser {
                 braceDepth--;
             }
 
-            if (trackAngleDepth)
+            if (trackAngleDepth) {
                 angleDepth = adjustAngleDepthForToken(angleDepth, tokenType);
+            }
+        }
+
+        if (consumedSignificant) {
+            recoveries++;
         }
 
         return consumedSignificant;
     }
 
     private boolean matchSignificant(JavaTokenType tokenType, List<GreenElement> children) {
+        if (pendingTypeArgumentClosers > 0)
+            return false;
+
         consumeTrivia(children);
         if (!hasMoreTokens())
             return false;
@@ -3189,8 +3749,9 @@ final class JavaGreenParser {
     }
 
     private void expectSignificant(JavaTokenType tokenType, List<GreenElement> children) {
-        if (!matchSignificant(tokenType, children))
+        if (!matchSignificant(tokenType, children)) {
             children.add(missingToken(tokenType));
+        }
     }
 
     private void consumeTrivia(List<GreenElement> children) {
@@ -3211,6 +3772,8 @@ final class JavaGreenParser {
 
     private int nextSignificantIndex(int start) {
         for (int index = start; index < tokens.size(); index++) {
+            ActivityCheckpoint.poll(activityCheck);
+
             if (!isTrivia(tokens.get(index)))
                 return index;
         }
@@ -3220,6 +3783,8 @@ final class JavaGreenParser {
 
     private int previousSignificantIndex(int start) {
         for (int index = Math.min(start, tokens.size() - 1); index >= 0; index--) {
+            ActivityCheckpoint.poll(activityCheck);
+
             if (!isTrivia(tokens.get(index)))
                 return index;
         }
@@ -3238,6 +3803,8 @@ final class JavaGreenParser {
     private void readAllTokens() {
         tokens.clear();
         while (true) {
+            ActivityCheckpoint.poll(activityCheck);
+
             Token<JavaTokenType> token = lexer.nextToken();
             if (token instanceof Token.IgnoreToken<?> || token.type() == null)
                 continue;
@@ -3251,6 +3818,7 @@ final class JavaGreenParser {
     }
 
     // Policy: the token stream must always end with EOF; only the compilation-unit parser consumes it.
+
     private void ensureEofToken() {
         if (!tokens.isEmpty() && isEof(tokens.getLast()))
             return;
@@ -3266,24 +3834,26 @@ final class JavaGreenParser {
         }
 
         tokens.add(new Token.SimpleToken<>(
-                JavaTokenType.EOF,
-                "",
-                offset,
-                offset,
-                line,
-                column,
-                TokenChannel.DEFAULT,
-                EnumSet.of(TokenFlag.EOF)
-        ));
+            JavaTokenType.EOF,
+            "",
+            offset,
+            offset,
+            line,
+            column,
+            TokenChannel.DEFAULT,
+            EnumSet.of(TokenFlag.EOF)));
     }
 
     private static int adjustAngleDepthForToken(int angleDepth, JavaTokenType tokenType) {
         if (tokenType == JavaTokenType.LEFT_ANGLED_BRACKET)
             return angleDepth + 1;
+
         if (tokenType == JavaTokenType.RIGHT_ANGLED_BRACKET)
             return Math.max(0, angleDepth - 1);
+
         if (tokenType == JavaTokenType.RIGHT_SHIFT)
             return Math.max(0, angleDepth - 2);
+
         if (tokenType == JavaTokenType.UNSIGNED_RIGHT_SHIFT)
             return Math.max(0, angleDepth - 3);
 
@@ -3298,8 +3868,8 @@ final class JavaGreenParser {
         return token.type() == JavaTokenType.EOF || token.flags().contains(TokenFlag.EOF);
     }
 
-    private static GreenNode greenNode(SyntaxKind kind, List<GreenElement> children) {
-        return SyntaxInternalFactory.greenNode(kind, children);
+    private GreenNode greenNode(SyntaxKind kind, List<GreenElement> children) {
+        return SyntaxInternalFactory.greenNode(kind, children, activityCheck);
     }
 
     private static GreenElement greenToken(SyntaxKind kind, String text) {

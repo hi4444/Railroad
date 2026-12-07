@@ -1,10 +1,12 @@
 package dev.railroadide.railroad.ide.ui.git.remote;
 
+import dev.railroadide.railroad.Services;
 import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.ui.RRGridPane;
 import dev.railroadide.railroad.ui.RRVBox;
+import dev.railroadide.railroad.ui.id.UIIds;
 import dev.railroadide.railroad.ui.localized.LocalizedText;
-import dev.railroadide.railroad.utility.TimeFormatter;
+import dev.railroadide.railroad.utility.TimeFormatingUtils;
 import dev.railroadide.railroad.vcs.git.GitManager;
 import dev.railroadide.railroad.vcs.git.remote.GitRemote;
 import dev.railroadide.railroad.vcs.git.remote.GitUpstream;
@@ -22,6 +24,9 @@ import javafx.util.Duration;
 
 import java.util.Optional;
 
+/**
+ * Displays a selected remote configuration and its last-fetch information.
+ */
 public class GitRemoteDetailsPane extends RRVBox {
     private final ObjectProperty<GitRemote> remote = new SimpleObjectProperty<>();
     private final GitManager gitManager;
@@ -35,7 +40,14 @@ public class GitRemoteDetailsPane extends RRVBox {
     private final Text pruningEnabledText = new Text();
     private final Timeline fetchElapsedAnimation;
 
+    /**
+     * Creates the details grid and elapsed-fetch refresh for an initial remote.
+     *
+     * @param gitManager repository service supplying state and Git operations
+     * @param remote remote to display, or null for no selection
+     */
     public GitRemoteDetailsPane(GitManager gitManager, GitRemote remote) {
+        Services.UI_MANAGER.assignWhileAttached(UIIds.Git.GIT_REMOTE_DETAILS, this);
         this.gitManager = gitManager;
 
         getStyleClass().add("git-remote-details-pane");
@@ -43,12 +55,12 @@ public class GitRemoteDetailsPane extends RRVBox {
 
         configureGrid();
 
-        this.remote.addListener((observable, oldValue, newValue) -> updateContent(newValue));
+        this.remote.addListener((_, _, newValue) -> updateContent(newValue));
         this.remote.set(remote);
 
-        fetchElapsedAnimation = new Timeline(new KeyFrame(Duration.seconds(1), $ -> refreshLastFetchedText()));
+        fetchElapsedAnimation = new Timeline(new KeyFrame(Duration.seconds(1), _ -> refreshLastFetchedText()));
         fetchElapsedAnimation.setCycleCount(Timeline.INDEFINITE);
-        sceneProperty().addListener((obs, oldScene, newScene) -> {
+        sceneProperty().addListener((_, _, newScene) -> {
             if (newScene == null) {
                 fetchElapsedAnimation.stop();
             } else {
@@ -58,10 +70,15 @@ public class GitRemoteDetailsPane extends RRVBox {
         });
 
         if (this.gitManager != null) {
-            this.gitManager.repoStatusProperty().addListener((obs, oldStatus, newStatus) -> updateContent(this.remote.get()));
+            this.gitManager.repoStatusProperty().addListener((_, _, _) -> updateContent(this.remote.get()));
         }
     }
 
+    /**
+     * Selects the remote whose configuration is displayed.
+     *
+     * @param remote remote to display, or null for no selection
+     */
     public void displayRemote(GitRemote remote) {
         this.remote.set(remote);
     }
@@ -143,7 +160,7 @@ public class GitRemoteDetailsPane extends RRVBox {
 
                 long lastFetchTimestamp = gitManager.getLastFetchTimestamp(remote);
                 if (lastFetchTimestamp > 0L) {
-                    lastFetchedText.setText(TimeFormatter.formatElapsed(lastFetchTimestamp));
+                    lastFetchedText.setText(TimeFormatingUtils.formatElapsed(lastFetchTimestamp));
                 } else {
                     lastFetchedText.setText(L18n.localize("railroad.git.remotes.details.never"));
                 }
@@ -170,19 +187,23 @@ public class GitRemoteDetailsPane extends RRVBox {
         });
     }
 
+    /**
+     * Exposes the remote selected in the details pane.
+     *
+     * @return mutable selected-remote property
+     */
     public ObjectProperty<GitRemote> remoteProperty() {
         return remote;
     }
 
     private void refreshLastFetchedText() {
         GitRemote currentRemote = this.remote.get();
-        if (currentRemote == null || gitManager == null) {
+        if (currentRemote == null || gitManager == null)
             return;
-        }
 
         long lastFetchTimestamp = gitManager.getLastFetchTimestamp(currentRemote);
         if (lastFetchTimestamp > 0L) {
-            lastFetchedText.setText(TimeFormatter.formatElapsed(lastFetchTimestamp));
+            lastFetchedText.setText(TimeFormatingUtils.formatElapsed(lastFetchTimestamp));
         } else {
             lastFetchedText.setText(L18n.localize("railroad.git.remotes.details.never"));
         }

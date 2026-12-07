@@ -1,12 +1,14 @@
 package dev.railroadide.railroad.welcome.imports;
 
 import dev.railroadide.railroad.Railroad;
+import dev.railroadide.railroad.Services;
 import dev.railroadide.railroad.ide.IDESetup;
 import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.project.RailroadProject;
 import dev.railroadide.railroad.settings.Settings;
 import dev.railroadide.railroad.settings.handler.SettingsHandler;
 import dev.railroadide.railroad.ui.*;
+import dev.railroadide.railroad.ui.id.UIIds;
 import dev.railroadide.railroad.ui.localized.LocalizedLabel;
 import dev.railroadide.railroad.utility.FileUtils;
 import dev.railroadide.railroad.utility.GitUtils;
@@ -36,55 +38,143 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import dev.railroadide.railroad.plugin.spi.dto.Project;
 
+/**
+ * Repository import view supporting account-based browsing and direct URL cloning.
+ * Account connections are cached per profile, with controls for filtering, refreshing, and choosing a destination.
+ */
 @Getter
-public class WelcomeImportProjectsPane extends RRHBox {
+public class WelcomeImportProjectsPane extends HBox {
+    /**
+     * Source selector containing the URL-import entry and configured VCS profiles.
+     *
+     * @return the live source list
+     */
     private final RRListView<Object> sidebar = new RRListView<>();
     private static final String REPO_URL_OPTION = "REPO_URL_OPTION";
-    private final RRVBox rightPane = new RRVBox(18);
+    /**
+     * Container rebuilt for the selected import source or loading state.
+     *
+     * @return the source-specific content pane
+     */
+    private final VBox rightPane = new VBox(18);
+    /**
+     * Repository list after applying the current account filter.
+     *
+     * @return the live repository selection list
+     */
     private final RRListView<Repository> repositoryListView = new RRListView<>();
+    /**
+     * Indeterminate progress indicator used while account repositories load.
+     *
+     * @return the repository-loading indicator
+     */
     private final ProgressIndicator progressIndicator = new ProgressIndicator();
+    /**
+     * Input filtering account repositories by name or URL.
+     *
+     * @return the live repository search field
+     */
     private final RRTextField searchField = new RRTextField();
-    private final RRVBox contentBox = new RRVBox(12);
+    /**
+     * Container for the account browser's heading, filter, and repository or status content.
+     *
+     * @return the account browser content container
+     */
+    private final VBox contentBox = new VBox(12);
+    /**
+     * Auxiliary repository collection, currently not populated or read by the account-loading workflow.
+     *
+     * @return the mutable auxiliary repository list
+     */
     private final ObservableList<Repository> allRepositories = FXCollections.observableArrayList();
+    /**
+     * Message displayed while account repositories are loading.
+     *
+     * @return the localized loading label
+     */
     private final LocalizedLabel loadingLabel = new LocalizedLabel("railroad.importprojects.loading");
+    /**
+     * Error-state label retained by the browser but not currently added by its loading workflow.
+     *
+     * @return the localized error label
+     */
     private final LocalizedLabel errorLabel = new LocalizedLabel("railroad.importprojects.error");
+    /**
+     * Message shown when the selected account's filtered repository list is empty.
+     *
+     * @return the localized empty-state label
+     */
     private final LocalizedLabel emptyLabel = new LocalizedLabel("railroad.importprojects.empty");
+    /**
+     * Connections retained for profiles whose repositories have been requested.
+     *
+     * @return the live profile-to-connection cache
+     */
     private final Map<VCSProfile, AbstractConnection> connectionCache = new HashMap<>();
+    /**
+     * Whether the view is awaiting repository-list updates for an account load.
+     *
+     * @return true while the repository-loading state is active
+     */
     private boolean isLoading = false;
+    /**
+     * Profile most recently marked loaded or restored from the cache.
+     *
+     * @return the last loaded profile, or null before any account is loaded
+     */
     private VCSProfile lastLoadedProfile = null;
+    /**
+     * Latest text supplied by the repository search field.
+     *
+     * @return the current repository filter
+     */
     private String currentFilter = "";
+    /**
+     * Base directory retained by account-based import destination selection.
+     *
+     * @return the last chosen base directory, initially the user's home directory
+     */
     private String lastBaseDirectory = System.getProperty("user.home");
 
+    /**
+     * Builds the import browser, initially showing direct URL import, and installs account and search listeners.
+     * Registers the import pane's UI identifier while attached to a scene.
+     */
     public WelcomeImportProjectsPane() {
         getStyleClass().add("welcome-import-projects-pane");
         sidebar.getStyleClass().add("welcome-import-sidebar");
         sidebar.setAnimationsEnabled(false);
-        sidebar.setCellFactory(param -> new AccountListCell());
+        sidebar.setCellFactory(_ -> new AccountListCell());
         sidebar.getItems().add(REPO_URL_OPTION);
         sidebar.getItems().addAll(Railroad.REPOSITORY_MANAGER.getProfiles());
-        sidebar.setFocusTraversable(false);
+        sidebar.setFocusTraversable(true);
         sidebar.getSelectionModel().selectFirst();
-        sidebar.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, newVal) -> updateRightPane(newVal));
+        sidebar.getSelectionModel().selectedItemProperty().addListener((_, _, newVal) -> updateRightPane(newVal));
 
         repositoryListView.setCellFactory(param -> new ImportProjectListCell());
 
         rightPane.getStyleClass().add("welcome-import-right-pane");
-        rightPane.prefHeightProperty().bind(heightProperty());
+        rightPane.setMinWidth(0);
+        rightPane.setMinHeight(0);
 
         getChildren().addAll(sidebar, rightPane);
         HBox.setHgrow(rightPane, Priority.ALWAYS);
         updateRightPane(sidebar.getSelectionModel().getSelectedItem());
-        searchField.textProperty().addListener((obs, oldVal, newVal) -> {
+        searchField.textProperty().addListener((_, _, newVal) -> {
             currentFilter = newVal;
-            if (sidebar.getSelectionModel().getSelectedItem() instanceof VCSProfile profile && connectionCache.containsKey(profile)) {
+            if (sidebar.getSelectionModel().getSelectedItem() instanceof VCSProfile profile
+                && connectionCache.containsKey(profile)) {
                 filterRepositories(currentFilter);
             }
         });
+
+        Services.UI_MANAGER.assignWhileAttached(UIIds.Welcome.WELCOME_IMPORT_PROJECTS, this);
     }
 
     private static void showCloneLoading(CompletableFuture<Boolean> future, Path projectDir) {
-        var loadingBox = new RRVBox();
+        var loadingBox = new VBox();
         loadingBox.setAlignment(Pos.CENTER);
         loadingBox.getStyleClass().add("welcome-import-loading-box");
         VBox.setVgrow(loadingBox, Priority.ALWAYS);
@@ -100,18 +190,18 @@ public class WelcomeImportProjectsPane extends RRHBox {
         stage.setScene(new Scene(loadingBox, 300, 200));
         stage.setResizable(false);
 
-        stage.setOnCloseRequest(event -> {
+        stage.setOnCloseRequest(_ -> {
             if (!future.isDone()) {
                 future.cancel(true);
             }
         });
 
-        future.thenAcceptAsync(success -> {
+        future.thenAcceptAsync(_ -> {
             Platform.runLater(stage::close);
 
-            var project = Railroad.PROJECT_MANAGER.newProject(new RailroadProject(projectDir));
+            Project project = Railroad.PROJECT_MANAGER.newProject(new RailroadProject(projectDir));
             if (SettingsHandler.getValue(Settings.SWITCH_TO_IDE_AFTER_IMPORT)) {
-                Platform.runLater(() -> IDESetup.switchToIDE(project));
+                Platform.runLater(() -> IDESetup.switchToIDE(project, null));
             }
         }).exceptionally(exception -> {
             showError(exception);
@@ -138,7 +228,8 @@ public class WelcomeImportProjectsPane extends RRHBox {
     }
 
     private void filterRepositories(String filter) {
-        if (sidebar.getSelectionModel().getSelectedItem() instanceof VCSProfile profile && connectionCache.containsKey(profile)) {
+        if (sidebar.getSelectionModel().getSelectedItem() instanceof VCSProfile profile
+            && connectionCache.containsKey(profile)) {
             AbstractConnection connection = connectionCache.get(profile);
             List<Repository> baseList = connection.getRepositories();
             List<Repository> filtered = new ArrayList<>();
@@ -183,25 +274,24 @@ public class WelcomeImportProjectsPane extends RRHBox {
         isLoading = true;
         updateRightPane(profile);
 
-        var connection = profile.createConnection();
+        AbstractConnection connection = profile.createConnection();
         connection.fetchRepositories();
         connectionCache.put(profile, connection);
 
-        connection.getRepositories().addListener((ListChangeListener<Repository>) change ->
-            Platform.runLater(() -> {
-                filterRepositories(currentFilter);
-                searchField.setDisable(false);
-                isLoading = false;
-                lastLoadedProfile = profile;
-                updateRightPane(profile);
-            }));
+        connection.getRepositories().addListener((ListChangeListener<Repository>) _ -> Platform.runLater(() -> {
+            filterRepositories(currentFilter);
+            searchField.setDisable(false);
+            isLoading = false;
+            lastLoadedProfile = profile;
+            updateRightPane(profile);
+        }));
     }
 
     private void updateRightPane(Object selected) {
         rightPane.getChildren().clear();
 
         if (isLoading) {
-            var loadingBox = new RRVBox();
+            var loadingBox = new VBox();
             loadingBox.setAlignment(Pos.CENTER);
             loadingBox.getStyleClass().add("welcome-import-loading-box");
             VBox.setVgrow(loadingBox, Priority.ALWAYS);
@@ -225,13 +315,13 @@ public class WelcomeImportProjectsPane extends RRHBox {
         var refreshIcon = new FontIcon(FontAwesomeSolid.SYNC_ALT);
         refreshIcon.setIconSize(16);
         refreshButton.setGraphic(refreshIcon);
-        refreshButton.setOnAction($ -> {
+        refreshButton.setOnAction(_ -> {
             if (selected instanceof VCSProfile profile) {
                 loadRepositoriesForProfile(profile, true);
             }
         });
 
-        var titleBox = new RRHBox();
+        var titleBox = new HBox();
         titleBox.getStyleClass().add("welcome-import-title-box");
         titleBox.getChildren().addAll(title, refreshButton);
         titleBox.setAlignment(Pos.CENTER_LEFT);
@@ -252,7 +342,7 @@ public class WelcomeImportProjectsPane extends RRHBox {
                 }
             }
 
-            var accountBox = new RRVBox();
+            var accountBox = new VBox();
             accountBox.getStyleClass().add("welcome-import-account-box");
             accountBox.getChildren().add(contentBox);
             VBox.setVgrow(contentBox, Priority.ALWAYS);
@@ -264,8 +354,9 @@ public class WelcomeImportProjectsPane extends RRHBox {
             var folderIcon = new FontIcon(FontAwesomeSolid.FOLDER);
             folderIcon.setIconSize(16);
             chooseDirButton.setGraphic(folderIcon);
+            chooseDirButton.getStyleClass().add("welcome-icon-button");
 
-            var dirBox = new RRHBox();
+            var dirBox = new HBox();
             dirBox.getStyleClass().add("welcome-import-dir-box");
             dirBox.getChildren().addAll(directoryField, chooseDirButton);
             HBox.setHgrow(directoryField, Priority.ALWAYS);
@@ -273,7 +364,7 @@ public class WelcomeImportProjectsPane extends RRHBox {
             var cloneButton = new RRButton("railroad.importprojects.clone");
             cloneButton.getStyleClass().add("welcome-import-clone-button");
 
-            repositoryListView.getSelectionModel().selectedItemProperty().addListener((obs, oldRepo, newRepo) -> {
+            repositoryListView.getSelectionModel().selectedItemProperty().addListener((_, _, newRepo) -> {
                 if (newRepo != null) {
                     String baseDir = lastBaseDirectory != null ? lastBaseDirectory : System.getProperty("user.home");
                     String repoName = newRepo.getRepositoryName();
@@ -282,7 +373,7 @@ public class WelcomeImportProjectsPane extends RRHBox {
                 }
             });
 
-            chooseDirButton.setOnAction($ -> {
+            chooseDirButton.setOnAction(_ -> {
                 var chooser = new DirectoryChooser();
                 File selectedDir = chooser.showDialog(Railroad.WINDOW_MANAGER.getPrimaryStage());
                 if (selectedDir != null) {
@@ -290,7 +381,9 @@ public class WelcomeImportProjectsPane extends RRHBox {
                     Repository repo = repositoryListView.getSelectionModel().getSelectedItem();
                     if (repo != null) {
                         String repoName = repo.getRepositoryName();
-                        repoName = repoName.contains("/") ? repoName.substring(repoName.lastIndexOf('/') + 1) : repoName;
+                        repoName = repoName.contains("/")
+                            ? repoName.substring(repoName.lastIndexOf('/') + 1)
+                            : repoName;
                         directoryField.setText(Path.of(lastBaseDirectory, repoName).toString());
                     } else {
                         directoryField.setText(lastBaseDirectory);
@@ -298,7 +391,7 @@ public class WelcomeImportProjectsPane extends RRHBox {
                 }
             });
 
-            cloneButton.setOnAction($ -> {
+            cloneButton.setOnAction(_ -> {
                 String dir = directoryField.getText();
                 Repository repo = repositoryListView.getSelectionModel().getSelectedItem();
                 if (repo == null || dir == null || dir.isBlank()) {
@@ -307,7 +400,8 @@ public class WelcomeImportProjectsPane extends RRHBox {
                 }
 
                 Path projectDir = Path.of(dir);
-                if (Files.exists(projectDir) && Files.isDirectory(projectDir) && !FileUtils.isDirectoryEmpty(projectDir)) {
+                if (Files.exists(projectDir) && Files.isDirectory(projectDir)
+                    && !FileUtils.isDirectoryEmpty(projectDir)) {
                     showError("railroad.importprojects.clone.directory_not_empty");
                     return;
                 }
@@ -320,9 +414,10 @@ public class WelcomeImportProjectsPane extends RRHBox {
             rightPane.getChildren().add(accountBox);
             VBox.setVgrow(accountBox, Priority.ALWAYS);
         } else if (REPO_URL_OPTION.equals(selected)) {
-            var urlBox = new RRVBox();
+            var urlBox = new VBox();
             urlBox.getStyleClass().add("welcome-import-url-box");
-            urlBox.setAlignment(Pos.CENTER);
+            urlBox.setAlignment(Pos.TOP_LEFT);
+            urlBox.setMaxWidth(640);
 
             var urlField = new RRTextField("railroad.importprojects.repositoryurl.placeholder");
             urlField.getStyleClass().add("welcome-import-url-field");
@@ -332,15 +427,18 @@ public class WelcomeImportProjectsPane extends RRHBox {
             var folderIcon = new FontIcon(FontAwesomeSolid.FOLDER);
             folderIcon.setIconSize(16);
             chooseDirButton.setGraphic(folderIcon);
-            var dirBox = new RRHBox();
+            chooseDirButton.getStyleClass().add("welcome-icon-button");
+            var dirBox = new HBox();
             dirBox.getStyleClass().add("welcome-import-dir-box");
             dirBox.getChildren().addAll(directoryField, chooseDirButton);
             HBox.setHgrow(directoryField, Priority.ALWAYS);
 
             var cloneButton = new RRButton("railroad.importprojects.clone");
             cloneButton.getStyleClass().add("welcome-import-clone-button");
+            cloneButton.disableProperty()
+                .bind(urlField.textProperty().isEmpty().or(directoryField.textProperty().isEmpty()));
 
-            chooseDirButton.setOnAction($ -> {
+            chooseDirButton.setOnAction(_ -> {
                 var chooser = new DirectoryChooser();
                 File selectedDir = chooser.showDialog(Railroad.WINDOW_MANAGER.getPrimaryStage());
                 if (selectedDir != null) {
@@ -348,7 +446,7 @@ public class WelcomeImportProjectsPane extends RRHBox {
                 }
             });
 
-            cloneButton.setOnAction($ -> {
+            cloneButton.setOnAction(_ -> {
                 String url = urlField.getText();
                 String dir = directoryField.getText();
                 if (url == null || url.isBlank()) {
@@ -365,7 +463,8 @@ public class WelcomeImportProjectsPane extends RRHBox {
                 }
 
                 Path projectDir = Path.of(dir).resolve(folderName);
-                if (Files.exists(projectDir) && Files.isDirectory(projectDir) && !FileUtils.isDirectoryEmpty(projectDir)) {
+                if (Files.exists(projectDir) && Files.isDirectory(projectDir)
+                    && !FileUtils.isDirectoryEmpty(projectDir)) {
                     showError("railroad.importprojects.clone.directory_not_empty");
                     return;
                 }
@@ -374,7 +473,11 @@ public class WelcomeImportProjectsPane extends RRHBox {
                 showCloneLoading(successFuture, projectDir);
             });
 
-            urlBox.getChildren().addAll(urlField, dirBox, cloneButton);
+            var urlLabel = new LocalizedLabel("railroad.importprojects.repositoryurl");
+            urlLabel.setLabelFor(urlField);
+            var directoryLabel = new LocalizedLabel("railroad.importprojects.directory");
+            directoryLabel.setLabelFor(directoryField);
+            urlBox.getChildren().addAll(title, urlLabel, urlField, directoryLabel, dirBox, cloneButton);
             rightPane.getChildren().add(urlBox);
         }
 

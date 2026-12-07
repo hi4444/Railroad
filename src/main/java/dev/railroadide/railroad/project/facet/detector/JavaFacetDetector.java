@@ -1,12 +1,15 @@
 package dev.railroadide.railroad.project.facet.detector;
 
 import dev.railroadide.railroad.Railroad;
+import dev.railroadide.railroad.gradle.model.GradleBuildModel;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.project.facet.Facet;
 import dev.railroadide.railroad.project.facet.FacetDetector;
 import dev.railroadide.railroad.project.facet.FacetManager;
 import dev.railroadide.railroad.project.facet.data.JavaFacetData;
 import dev.railroadide.railroad.utility.JavaVersion;
+import dev.railroadide.railroadplugin.dto.RailroadJavaLanguageSettings;
+import dev.railroadide.railroadplugin.dto.RailroadProject;
 import org.apache.maven.model.Build;
 import org.apache.maven.model.Model;
 import org.apache.maven.model.Plugin;
@@ -24,13 +27,14 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 /**
- * Detects the presence of Java support in a project directory by searching for Java source files and determining the Java version.
+ * Detects the presence of Java support in a project directory by searching for Java source files and determining the
+ * Java version.
  * This detector is used by the facet system to identify Java projects and extract relevant configuration data.
  */
 public class JavaFacetDetector implements FacetDetector<JavaFacetData> {
     /**
      * Attempts to determine the most reliable Java version for the given project path.
-     * Checks Gradle, Maven, compiled class files, and system properties in order.
+     * Checks the cached Gradle model, Maven configuration, and system properties in order.
      *
      * @param project the project
      * @return the detected JavaVersion, or an invalid version if not found
@@ -60,7 +64,7 @@ public class JavaFacetDetector implements FacetDetector<JavaFacetData> {
     }
 
     /**
-     * Attempts to extract the Java version from a Gradle project by connecting to the build and reading configuration.
+     * Attempts to extract the Java version from the cached Gradle build model.
      *
      * @param project the project
      * @return the JavaVersion specified in the Gradle build, or an invalid version if not found
@@ -70,12 +74,16 @@ public class JavaFacetDetector implements FacetDetector<JavaFacetData> {
             return JavaVersion.fromMajor(-1);
 
         return project.getGradleManager().getGradleModelService().getCachedModel()
-            .map(gradleBuildModel -> {
+            .map(GradleBuildModel::project)
+            .map(RailroadProject::javaLanguageSettings)
+            .map(RailroadJavaLanguageSettings::getJdk)
+            .map(InstalledJdk::getJavaVersion)
+            .map(javaVersion -> {
                 try {
-                    InstalledJdk jdk = gradleBuildModel.project().javaLanguageSettings().getJdk();
-                    return JavaVersion.fromMajor(Integer.parseInt(jdk.getJavaVersion().getMajorVersion()));
+                    return JavaVersion.fromMajor(Integer.parseInt(javaVersion.getMajorVersion()));
                 } catch (NumberFormatException exception) {
-                    Railroad.LOGGER.error("Error parsing Java version from Gradle model for project: {}", project.getAlias(), exception);
+                    Railroad.LOGGER.error("Error parsing Java version from Gradle model for project: {}",
+                        project.getAlias(), exception);
                     return JavaVersion.fromMajor(-1);
                 }
             })
@@ -115,11 +123,11 @@ public class JavaFacetDetector implements FacetDetector<JavaFacetData> {
                 for (Plugin plugin : build.getPlugins()) {
                     if ("org.apache.maven.plugins:maven-compiler-plugin"
                         .equals(plugin.getGroupId() + ":" + plugin.getArtifactId())) {
-                        var cfg = (XmlPlexusConfiguration)
-                            plugin.getConfiguration();
+                        XmlPlexusConfiguration cfg = (XmlPlexusConfiguration) plugin.getConfiguration();
                         if (src == null && cfg.getChild("source") != null) {
                             src = cfg.getChild("source").getValue();
                         }
+
                         if (tgt == null && cfg.getChild("target") != null) {
                             tgt = cfg.getChild("target").getValue();
                         }
@@ -130,8 +138,14 @@ public class JavaFacetDetector implements FacetDetector<JavaFacetData> {
             }
 
             // fall back defaults
-            if (src == null) src = "1.8";
-            if (tgt == null) tgt = src;
+
+            if (src == null) {
+                src = "1.8";
+            }
+
+            if (tgt == null) {
+                tgt = src;
+            }
 
             JavaVersion sourceVer = JavaVersion.fromReleaseString(src);
             JavaVersion targetVer = JavaVersion.fromReleaseString(tgt);
@@ -168,8 +182,6 @@ public class JavaFacetDetector implements FacetDetector<JavaFacetData> {
             data.setVersion(highestJavaVersion);
         }
 
-        return hasJavaFiles ?
-            Optional.of(new Facet<>(FacetManager.JAVA, data)) :
-            Optional.empty();
+        return hasJavaFiles ? Optional.of(new Facet<>(FacetManager.JAVA, data)) : Optional.empty();
     }
 }

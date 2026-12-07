@@ -6,15 +6,19 @@
  * dev.railroadide.railroad.ide.sst.syntax.api.SyntaxToken} instances. Kind identifiers are
  * stable strings such as {@code JAVA_CLASS_DECLARATION} and {@code JAVA_IDENTIFIER}. Nodes
  * preserve token boundaries, offsets, parent/child links, and parser recovery details.
+ * Every tree also carries the exact immutable {@link
+ * dev.railroadide.railroad.ide.sst.document.api.TextDocumentSnapshot} parsed into its
+ * root, including logical identity, current URI, version, language, encoding, and text.
  * <p>
  * Prefer this package when writing inspections. It gives you:
  * <ul>
- *     <li>stable source offsets for diagnostics</li>
- *     <li>direct access to parser kinds and tokens</li>
- *     <li>a tree shape that matches the semantic model</li>
+ * <li>stable source offsets for diagnostics</li>
+ * <li>direct access to parser kinds and tokens</li>
+ * <li>a tree shape that matches the semantic model</li>
  * </ul>
  * <p>
  * A common inspection flow is:
+ *
  * <pre>{@code
  * SyntaxTree tree = context.syntaxTree();
  * SyntaxNode root = tree.root();
@@ -22,6 +26,7 @@
  *     if ("JAVA_IMPORT_DECLARATION".equals(node.kind().id())) {
  *         // inspect and report
  *     }
+ *
  * });
  * }</pre>
  */

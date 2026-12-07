@@ -12,21 +12,22 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.Deque;
-import java.util.List;
-import java.util.Locale;
-import java.util.Objects;
-import java.util.TreeSet;
+import java.util.*;
 
+/**
+ * Command-line profiler measuring retained Java syntax trees and optional red-node materialization.
+ */
 public final class JavaSyntaxMemoryProfileRunner {
     private static final int DEFAULT_MAX_FILES = Integer.MAX_VALUE;
 
     private JavaSyntaxMemoryProfileRunner() {
     }
 
+    /**
+     * Parses the requested Java sources and prints heap and syntax-node measurements.
+     *
+     * @param args the source paths and profiling options
+     */
     public static void main(String[] args) throws IOException {
         ProfileOptions options = parseOptions(args);
         List<SourceUnit> units = loadSources(options.inputs(), options.maxFiles());
@@ -38,12 +39,11 @@ public final class JavaSyntaxMemoryProfileRunner {
         long totalBytes = units.stream().mapToLong(SourceUnit::bytes).sum();
         long totalLines = units.stream().mapToLong(SourceUnit::lineCount).sum();
         System.out.printf(
-                Locale.ROOT,
-                "Java syntax memory profile: files=%d, size=%.2f MiB, lines=%d%n",
-                units.size(),
-                bytesToMiB(totalBytes),
-                totalLines
-        );
+            Locale.ROOT,
+            "Java syntax memory profile: files=%d, size=%.2f MiB, lines=%d%n",
+            units.size(),
+            bytesToMiB(totalBytes),
+            totalLines);
 
         forceGc();
         long heapBeforeParse = usedHeapBytes();
@@ -57,7 +57,7 @@ public final class JavaSyntaxMemoryProfileRunner {
         AggregateStats greenStats = collectGreenStats(trees);
         long heapAfterGreenWalk = heapAfterParse;
         long heapAfterRedWalk = heapAfterParse;
-        AggregateStats redStats = new AggregateStats();
+        var redStats = new AggregateStats();
         if (options.materializeRed()) {
             redStats = collectRedStats(trees);
             forceGc();
@@ -66,23 +66,22 @@ public final class JavaSyntaxMemoryProfileRunner {
         }
 
         printGreenStats(greenStats, totalBytes);
-        if (options.materializeRed())
+        if (options.materializeRed()) {
             printRedStats(redStats, totalBytes);
+        }
 
         if (options.measureHeap()) {
             System.out.println();
             System.out.println("Heap deltas (approximate, GC-sensitive):");
             System.out.printf(
-                    Locale.ROOT,
-                    "  Parse tree retained: %s%n",
-                    formatBytes(heapAfterParse - heapBeforeParse)
-            );
+                Locale.ROOT,
+                "  Parse tree retained: %s%n",
+                formatBytes(heapAfterParse - heapBeforeParse));
             if (options.materializeRed()) {
                 System.out.printf(
-                        Locale.ROOT,
-                        "  Additional red wrappers (after full traversal): %s%n",
-                        formatBytes(heapAfterRedWalk - heapAfterGreenWalk)
-                );
+                    Locale.ROOT,
+                    "  Additional red wrappers (after full traversal): %s%n",
+                    formatBytes(heapAfterRedWalk - heapAfterGreenWalk));
             }
         }
     }
@@ -95,10 +94,9 @@ public final class JavaSyntaxMemoryProfileRunner {
         System.out.printf(Locale.ROOT, "  Token text chars: %d%n", stats.tokenChars());
         System.out.printf(Locale.ROOT, "  Max depth: %d%n", stats.maxDepth());
         System.out.printf(
-                Locale.ROOT,
-                "  Density: %.2f elements / KiB%n",
-                densityPerKiB(stats.totalElements(), totalBytes)
-        );
+            Locale.ROOT,
+            "  Density: %.2f elements / KiB%n",
+            densityPerKiB(stats.totalElements(), totalBytes));
     }
 
     private static void printRedStats(AggregateStats stats, long totalBytes) {
@@ -108,10 +106,9 @@ public final class JavaSyntaxMemoryProfileRunner {
         System.out.printf(Locale.ROOT, "  Tokens: %d%n", stats.tokenCount());
         System.out.printf(Locale.ROOT, "  Max depth: %d%n", stats.maxDepth());
         System.out.printf(
-                Locale.ROOT,
-                "  Density: %.2f wrappers / KiB%n",
-                densityPerKiB(stats.totalElements(), totalBytes)
-        );
+            Locale.ROOT,
+            "  Density: %.2f wrappers / KiB%n",
+            densityPerKiB(stats.totalElements(), totalBytes));
     }
 
     private static double densityPerKiB(long count, long bytes) {
@@ -122,7 +119,7 @@ public final class JavaSyntaxMemoryProfileRunner {
     }
 
     private static AggregateStats collectGreenStats(List<SyntaxTree> trees) {
-        AggregateStats stats = new AggregateStats();
+        var stats = new AggregateStats();
         for (SyntaxTree tree : trees) {
             GreenNode root = SyntaxInternalFactory.greenRoot(tree);
             Deque<GreenFrame> stack = new ArrayDeque<>();
@@ -150,7 +147,7 @@ public final class JavaSyntaxMemoryProfileRunner {
     }
 
     private static AggregateStats collectRedStats(List<SyntaxTree> trees) {
-        AggregateStats stats = new AggregateStats();
+        var stats = new AggregateStats();
         for (SyntaxTree tree : trees) {
             Deque<RedFrame> stack = new ArrayDeque<>();
             stack.push(new RedFrame(tree.root(), 1));
@@ -204,28 +201,31 @@ public final class JavaSyntaxMemoryProfileRunner {
             inputs.add(Path.of(arg));
         }
 
-        if (inputs.isEmpty())
+        if (inputs.isEmpty()) {
             inputs = List.of(Path.of("src/main/java"));
+        }
 
         return new ProfileOptions(List.copyOf(inputs), maxFiles, materializeRed, measureHeap);
     }
 
     private static List<SourceUnit> loadSources(List<Path> inputs, int maxFiles) throws IOException {
-        TreeSet<Path> javaFiles = new TreeSet<>();
+        NavigableSet<Path> javaFiles = new TreeSet<>();
         for (Path input : inputs) {
             Path normalized = input.toAbsolutePath().normalize();
             if (!Files.exists(normalized))
                 continue;
 
             if (Files.isRegularFile(normalized)) {
-                if (normalized.toString().endsWith(".java"))
+                if (normalized.toString().endsWith(".java")) {
                     javaFiles.add(normalized);
+                }
+
                 continue;
             }
 
             try (var stream = Files.walk(normalized)) {
                 stream.filter(path -> Files.isRegularFile(path) && path.toString().endsWith(".java"))
-                        .forEach(javaFiles::add);
+                    .forEach(javaFiles::add);
             }
         }
 
@@ -267,6 +267,7 @@ public final class JavaSyntaxMemoryProfileRunner {
         long abs = Math.abs(bytes);
         if (abs < 1024L)
             return bytes + " B";
+
         if (abs < 1024L * 1024L)
             return String.format(Locale.ROOT, "%.2f KiB", bytes / 1024.0);
 
@@ -281,10 +282,10 @@ public final class JavaSyntaxMemoryProfileRunner {
     }
 
     private record ProfileOptions(
-            List<Path> inputs,
-            int maxFiles,
-            boolean materializeRed,
-            boolean measureHeap
+        List<Path> inputs,
+        int maxFiles,
+        boolean materializeRed,
+        boolean measureHeap
     ) {
     }
 
@@ -300,36 +301,36 @@ public final class JavaSyntaxMemoryProfileRunner {
         private long tokenChars;
         private int maxDepth;
 
-        void recordNode() {
+        private void recordNode() {
             nodeCount++;
         }
 
-        void recordToken(int chars) {
+        private void recordToken(int chars) {
             tokenCount++;
             tokenChars += chars;
         }
 
-        void recordDepth(int depth) {
+        private void recordDepth(int depth) {
             maxDepth = Math.max(maxDepth, depth);
         }
 
-        long nodeCount() {
+        private long nodeCount() {
             return nodeCount;
         }
 
-        long tokenCount() {
+        private long tokenCount() {
             return tokenCount;
         }
 
-        long tokenChars() {
+        private long tokenChars() {
             return tokenChars;
         }
 
-        int maxDepth() {
+        private int maxDepth() {
             return maxDepth;
         }
 
-        long totalElements() {
+        private long totalElements() {
             return nodeCount + tokenCount;
         }
     }

@@ -3,6 +3,7 @@ package dev.railroadide.railroad.vcs.git;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.project.data.ProjectDataStore;
 import dev.railroadide.railroad.utility.ShutdownHooks;
+import dev.railroadide.railroad.utility.javafx.JavaFXUtils;
 import dev.railroadide.railroad.vcs.git.branch.GitBranch;
 import dev.railroadide.railroad.vcs.git.branch.GitBranchLastCommit;
 import dev.railroadide.railroad.vcs.git.branch.GitBranchStatus;
@@ -12,7 +13,6 @@ import dev.railroadide.railroad.vcs.git.commit.GitCommitData;
 import dev.railroadide.railroad.vcs.git.commit.GitCommitPage;
 import dev.railroadide.railroad.vcs.git.diff.GitAdditionsDeletions;
 import dev.railroadide.railroad.vcs.git.execution.GitOutputListener;
-import dev.railroadide.railroad.vcs.git.execution.progress.GitProgressEvent;
 import dev.railroadide.railroad.vcs.git.identity.GitAuthor;
 import dev.railroadide.railroad.vcs.git.identity.GitIdentity;
 import dev.railroadide.railroad.vcs.git.remote.GitRemote;
@@ -21,7 +21,6 @@ import dev.railroadide.railroad.vcs.git.stash.GitStashEntry;
 import dev.railroadide.railroad.vcs.git.status.GitFileChange;
 import dev.railroadide.railroad.vcs.git.status.GitRepoStatus;
 import dev.railroadide.railroad.vcs.git.util.*;
-import javafx.application.Platform;
 import javafx.beans.property.*;
 import javafx.beans.value.ObservableValue;
 import javafx.collections.FXCollections;
@@ -33,7 +32,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import dev.railroadide.railroad.ide.activity.BackgroundActivities;
+import dev.railroadide.railroad.vcs.git.execution.progress.GitProgressEvent;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
@@ -50,6 +52,8 @@ public class GitManager {
 
     private final ObjectProperty<GitRepoStatus> repoStatus = new SimpleObjectProperty<>();
     private final BooleanProperty active = new SimpleBooleanProperty(false);
+    private final ObjectProperty<GitRepositoryState> repositoryState = new SimpleObjectProperty<>(
+        GitRepositoryState.DETECTING);
     private final ObjectProperty<GitRepository> gitRepository = new SimpleObjectProperty<>();
     private final ObjectProperty<GitIdentity> gitIdentity = new SimpleObjectProperty<>();
     private final ObjectProperty<List<GitRemote>> remotes = new SimpleObjectProperty<>(List.of());
@@ -57,9 +61,11 @@ public class GitManager {
     private final ObjectProperty<GitPullStrategy> pullStrategy = new SimpleObjectProperty<>();
     private final ObjectProperty<GitPushStrategy> pushStrategy = new SimpleObjectProperty<>();
     private final LongProperty commitMetadataRevision = new SimpleLongProperty(0L);
-    private final MapProperty<String, Long> remoteFetchTimestamps = new SimpleMapProperty<>(FXCollections.observableHashMap());
+    private final MapProperty<String, Long> remoteFetchTimestamps = new SimpleMapProperty<>(
+        FXCollections.observableHashMap());
 
     private volatile ScheduledFuture<?> autoRefreshFuture;
+    private final AtomicLong detectionGeneration = new AtomicLong();
 
     /**
      * Creates a manager with externally provided executor.
@@ -96,27 +102,82 @@ public class GitManager {
      * Detects repository for the current project path and updates manager state.
      */
     public void detectRepository() {
-        this.executorService.submit(() -> this.gitClient.detectRepository(this.project.getPath()).ifPresentOrElse(repository -> {
-            runOnFxThread(() -> {
-                this.gitRepository.set(repository);
-                this.active.set(true);
-                startAutoRefresh();
+        Path projectPath = this.project.getPath();
+        long generation = detectionGeneration.incrementAndGet();
+        JavaFXUtils.runOnApplicationThread(this::beginRepositoryDetection);
+
+        try {
+            this.executorService.submit(() -> {
+                Optional<GitRepository> detectedRepository;
+                try {
+                    detectedRepository = this.gitClient.detectRepository(projectPath);
+                } catch (Exception exception) {
+                    GitLog.LOGGER.error("Failed to detect Git repository for project path: {}", projectPath, exception);
+                    JavaFXUtils.runOnApplicationThread(() -> clearRepositoryState(GitRepositoryState.FAILED));
+                    return;
+                }
+
+                if (detectedRepository.isEmpty()) {
+                    JavaFXUtils.runOnApplicationThread(() -> clearRepositoryState(GitRepositoryState.UNAVAILABLE));
+                    return;
+                }
+
+                GitRepository repository = detectedRepository.orElseThrow();
+                JavaFXUtils.runOnApplicationThread(() -> completeRepositoryDetection(repository, generation));
+                try {
+                    refreshStatusInternal(repository);
+                    loadIdentity();
+                    fetch(repository);
+                } catch (Exception exception) {
+                    GitLog.LOGGER.warn(
+                        "Git repository was detected, but its initial data could not be refreshed: {}",
+                        repository.root(),
+                        exception);
+                }
             });
-            refreshStatusInternal(repository);
-            loadIdentity();
-            fetch(repository);
-        }, () -> runOnFxThread(() -> {
-            this.gitRepository.set(null);
-            this.active.set(false);
-            this.repoStatus.set(null);
-            this.gitIdentity.set(null);
-            this.remotes.set(List.of());
-            this.upstream.set(null);
-            this.pullStrategy.set(null);
-            this.pushStrategy.set(null);
-            this.remoteFetchTimestamps.clear();
-            stopAutoRefresh();
-        })));
+        } catch (RejectedExecutionException exception) {
+            GitLog.LOGGER.error("Could not schedule Git repository detection for project path: {}", projectPath,
+                exception);
+            JavaFXUtils.runOnApplicationThread(() -> clearRepositoryState(GitRepositoryState.FAILED));
+        }
+    }
+
+    private void beginRepositoryDetection() {
+        stopAutoRefresh();
+        active.set(false);
+        repositoryState.set(GitRepositoryState.DETECTING);
+    }
+
+    private void completeRepositoryDetection(GitRepository repository, long generation) {
+        gitRepository.set(repository);
+        active.set(true);
+        repositoryState.set(GitRepositoryState.AVAILABLE);
+        if (generation == detectionGeneration.get()) {
+            startAutoRefresh();
+        }
+    }
+
+    /**
+     * Stops periodic status refreshes for a project that has been closed, including those a repository detection
+     * still in progress would start. The next {@link #detectRepository()} resumes them.
+     */
+    public void stop() {
+        detectionGeneration.incrementAndGet();
+        stopAutoRefresh();
+    }
+
+    private void clearRepositoryState(GitRepositoryState state) {
+        gitRepository.set(null);
+        active.set(false);
+        repoStatus.set(null);
+        gitIdentity.set(null);
+        remotes.set(List.of());
+        upstream.set(null);
+        pullStrategy.set(null);
+        pushStrategy.set(null);
+        remoteFetchTimestamps.clear();
+        stopAutoRefresh();
+        repositoryState.set(state);
     }
 
     /**
@@ -138,8 +199,7 @@ public class GitManager {
             this::refreshStatusInternal,
             0,
             intervalMillis,
-            TimeUnit.MILLISECONDS
-        );
+            TimeUnit.MILLISECONDS);
     }
 
     /**
@@ -186,6 +246,24 @@ public class GitManager {
      */
     public BooleanProperty activeProperty() {
         return active;
+    }
+
+    /**
+     * Exposes repository detection state.
+     *
+     * @return observable detection state property
+     */
+    public ReadOnlyObjectProperty<GitRepositoryState> repositoryStateProperty() {
+        return repositoryState;
+    }
+
+    /**
+     * Gets the current repository detection state.
+     *
+     * @return current detection state
+     */
+    public GitRepositoryState getRepositoryState() {
+        return repositoryState.get();
     }
 
     /**
@@ -242,9 +320,9 @@ public class GitManager {
     public GitSettings getOrCreateGitSettings() {
         ProjectDataStore dataStore = project.getDataStore();
         Optional<GitSettings> settingsOpt = dataStore.readJson(SETTINGS_PATH, GitSettings.class);
-        if (settingsOpt.isPresent()) {
+        if (settingsOpt.isPresent())
             return settingsOpt.get();
-        } else {
+        else {
             var settings = new GitSettings();
             settings.setAutoRefreshIntervalMillis(DEFAULT_AUTO_REFRESH_INTERVAL_MILLIS);
             dataStore.writeJson(SETTINGS_PATH, settings);
@@ -279,7 +357,15 @@ public class GitManager {
      */
     public void commitChanges(GitCommitData commit, boolean pushAfterCommit) {
         this.executorService.submit(() -> {
-            gitClient.commitChanges(this.gitRepository.get(), commit, pushAfterCommit);
+            if (pushAfterCommit) {
+                try (BackgroundActivities.Handle activity = BackgroundActivities.shared()
+                    .start("railroad.activity.git_push")) {
+                    gitClient.commitChanges(this.gitRepository.get(), commit, true, GitListeners.activity(activity));
+                }
+            } else {
+                gitClient.commitChanges(this.gitRepository.get(), commit, false);
+            }
+
             refreshStatusInternal();
         });
     }
@@ -348,13 +434,14 @@ public class GitManager {
 
     private void refreshStatusInternal(@Nullable GitRepository repository) {
         if (repository == null) {
-            runOnFxThread(() -> {
+            JavaFXUtils.runOnApplicationThread(() -> {
                 this.repoStatus.set(null);
                 this.remotes.set(List.of());
                 this.upstream.set(null);
                 this.pullStrategy.set(null);
                 this.pushStrategy.set(null);
             });
+
             return;
         }
 
@@ -365,31 +452,30 @@ public class GitManager {
             ? this.gitClient.getPullStrategy(repository, status.branch())
             : null;
         GitPushStrategy currentPushStrategy = this.gitClient.getPushStrategy(repository);
-        runOnFxThread(() -> {
+        JavaFXUtils.runOnApplicationThread(() -> {
             this.repoStatus.set(status);
             this.remotes.set(currentRemotes);
             this.upstream.set(currentUpstream);
             this.pullStrategy.set(currentPullStrategy);
             this.pushStrategy.set(currentPushStrategy);
         });
-//            GitLog.LOGGER.debug("Loaded {} changes from Git repository at {}",
-//                status.changes().size(),
-//                repository.root());
+        // GitLog.LOGGER.debug("Loaded {} changes from Git repository at {}",
+        // status.changes().size(),
+        // repository.root());
     }
 
     private void fetch(@Nullable GitRepository repository) {
         if (repository == null)
             return;
 
-        this.gitClient.fetch(repository, GitOutputListener.NO_OP, event -> {
-            if (event instanceof GitProgressEvent.Percentage(String phase, int percent)) {
-                GitLog.LOGGER.debug("Git Fetch Progress - {}: {}%", phase, percent);
-            } else if (event instanceof GitProgressEvent.Message(String message)) {
-                GitLog.LOGGER.debug("Git Fetch Message - {}", message);
-            }
-        });
+        try (
+            BackgroundActivities.Handle activity = BackgroundActivities.shared().start("railroad.activity.git_fetch")) {
+            this.gitClient.fetch(repository, GitOutputListener.NO_OP, GitListeners.activity(activity));
+        }
+
         String remoteName = this.gitClient.getUpstream(repository).map(GitUpstream::remoteName).orElse("");
-        runOnFxThread(() -> this.remoteFetchTimestamps.put(remoteName, System.currentTimeMillis()));
+        JavaFXUtils
+            .runOnApplicationThread(() -> this.remoteFetchTimestamps.put(remoteName, System.currentTimeMillis()));
         refreshStatusInternal(repository);
     }
 
@@ -420,13 +506,11 @@ public class GitManager {
         this.executorService.submit(() -> {
             GitRepository repository = this.gitRepository.get();
             if (repository != null) {
-                this.gitClient.push(repository, GitOutputListener.NO_OP, event -> {
-                    if (event instanceof GitProgressEvent.Percentage(String phase, int percent)) {
-                        GitLog.LOGGER.debug("Git Push Progress - {}: {}%", phase, percent);
-                    } else if (event instanceof GitProgressEvent.Message(String message)) {
-                        GitLog.LOGGER.debug("Git Push Message - {}", message);
-                    }
-                });
+                try (BackgroundActivities.Handle activity = BackgroundActivities.shared()
+                    .start("railroad.activity.git_push")) {
+                    this.gitClient.push(repository, GitOutputListener.NO_OP, GitListeners.activity(activity));
+                }
+
                 refreshStatusInternal();
             }
         });
@@ -439,13 +523,11 @@ public class GitManager {
         this.executorService.submit(() -> {
             GitRepository repository = this.gitRepository.get();
             if (repository != null) {
-                this.gitClient.pull(repository, GitOutputListener.NO_OP, event -> {
-                    if (event instanceof GitProgressEvent.Percentage(String phase, int percent)) {
-                        GitLog.LOGGER.debug("Git Pull Progress - {}: {}%", phase, percent);
-                    } else if (event instanceof GitProgressEvent.Message(String message)) {
-                        GitLog.LOGGER.debug("Git Pull Message - {}", message);
-                    }
-                });
+                try (BackgroundActivities.Handle activity = BackgroundActivities.shared()
+                    .start("railroad.activity.git_pull")) {
+                    this.gitClient.pull(repository, GitOutputListener.NO_OP, GitListeners.activity(activity));
+                }
+
                 refreshStatusInternal();
             }
         });
@@ -485,7 +567,7 @@ public class GitManager {
         this.executorService.submit(() -> {
             try {
                 GitIdentity identity = this.gitClient.getIdentity();
-                runOnFxThread(() -> this.gitIdentity.set(identity));
+                JavaFXUtils.runOnApplicationThread(() -> this.gitIdentity.set(identity));
                 GitLog.LOGGER.debug("Loaded Git identity: {}", identity);
             } catch (Exception exception) {
                 GitLog.LOGGER.warn("Failed to load Git identity", exception);
@@ -516,8 +598,7 @@ public class GitManager {
     public CompletableFuture<CommitListMetadata> getCommitListMetadata() {
         return CompletableFuture.supplyAsync(() -> new CommitListMetadata(
             getHeadCommitHash(),
-            getTagsByCommit()
-        ), executorService);
+            getTagsByCommit()), executorService);
     }
 
     /**
@@ -655,6 +736,7 @@ public class GitManager {
                         if (onPage != null) {
                             onPage.accept(page.commits());
                         }
+
                         lastCommitHash = page.commits().getLast().hash();
                         morePages = page.nextCursor() != null;
                     } else {
@@ -1130,9 +1212,11 @@ public class GitManager {
         List<String> localBranchNames = getAllLocalBranchNames();
         List<GitBranch.LocalGitBranch> localBranches = new ArrayList<>();
         for (String branchName : localBranchNames) {
-            @Nullable String remoteName = getRemoteTrackingBranch(branchName);
+            @Nullable
+            String remoteName = getRemoteTrackingBranch(branchName);
             boolean isCurrent = branchName.equals(getCurrentBranch());
             int[] aheadBehind = remoteName != null ? getAheadBehindCounts(branchName, remoteName) : new int[]{0, 0};
+
             int aheadCount = aheadBehind[0];
             int behindCount = aheadBehind[1];
             String lastCommitHash = getLastCommitHash(branchName);
@@ -1143,8 +1227,7 @@ public class GitManager {
                 lastCommitHash,
                 lastCommitTimestampEpochSeconds,
                 lastCommitMessage,
-                lastCommitAuthor
-            );
+                lastCommitAuthor);
 
             GitBranchStatus status = determineBranchStatus(branchName, true);
             localBranches.add(new GitBranch.LocalGitBranch(
@@ -1154,8 +1237,7 @@ public class GitManager {
                 aheadCount,
                 behindCount,
                 lastCommit,
-                status
-            ));
+                status));
         }
 
         return localBranches;
@@ -1186,15 +1268,13 @@ public class GitManager {
                 lastCommitHash,
                 null,
                 lastCommitMessage,
-                lastCommitAuthor
-            );
+                lastCommitAuthor);
             GitBranchStatus status = determineBranchStatus(branchName, false);
             remoteBranches.add(new GitBranch.RemoteGitBranch(
                 branchName,
                 remoteName,
                 lastCommit,
-                status
-            ));
+                status));
         }
 
         return remoteBranches;
@@ -1210,27 +1290,27 @@ public class GitManager {
     public GitBranchStatus determineBranchStatus(String branchName, boolean local) {
         boolean hasUncommittedChanges = hasUncommittedChanges(branchName);
         if (local) {
-            if (hasUncommittedChanges) {
+            if (hasUncommittedChanges)
                 return GitBranchStatus.DIRTY;
-            } else {
+            else {
                 String remoteName = getRemoteTrackingBranch(branchName);
                 if (remoteName != null) {
                     int[] aheadBehind = getAheadBehindCounts(branchName, remoteName);
                     int aheadCount = aheadBehind[0];
                     int behindCount = aheadBehind[1];
-                    if (aheadCount > 0 && behindCount > 0) {
+                    if (aheadCount > 0 && behindCount > 0)
                         return GitBranchStatus.DIRTY;
-                    } else if (aheadCount > 0) {
+                    else if (aheadCount > 0)
                         return GitBranchStatus.LOCAL;
-                    } else if (behindCount > 0) {
+                    else if (behindCount > 0)
                         return GitBranchStatus.REMOTE;
-                    }
                 }
+
                 return GitBranchStatus.CLEAN;
             }
-        } else {
+        } else
             return hasUncommittedChanges ? GitBranchStatus.DIRTY : GitBranchStatus.CLEAN;
-        }
+
     }
 
     /**
@@ -1393,15 +1473,18 @@ public class GitManager {
             return List.of();
 
         if (remote.fetchUrl() != null && !remote.fetchUrl().isBlank()
-            && Objects.equals(remote.fetchUrl(), remote.pushUrl())) {
+            && Objects.equals(remote.fetchUrl(), remote.pushUrl()))
             return List.of(remote.fetchUrl());
-        }
 
         List<String> urls = new ArrayList<>(2);
-        if (remote.fetchUrl() != null && !remote.fetchUrl().isBlank())
+        if (remote.fetchUrl() != null && !remote.fetchUrl().isBlank()) {
             urls.add(remote.fetchUrl());
-        if (remote.pushUrl() != null && !remote.pushUrl().isBlank())
+        }
+
+        if (remote.pushUrl() != null && !remote.pushUrl().isBlank()) {
             urls.add(remote.pushUrl());
+        }
+
         return List.copyOf(urls);
     }
 
@@ -1426,16 +1509,16 @@ public class GitManager {
         this.executorService.submit(() -> {
             GitRepository repository = this.gitRepository.get();
             if (repository != null) {
-                this.gitClient.fetchAllRemotes(repository, GitOutputListener.NO_OP, event -> {
-                    if (event instanceof GitProgressEvent.Percentage(String phase, int percent)) {
-                        GitLog.LOGGER.debug("Git Fetch All Remotes Progress - {}: {}%", phase, percent);
-                    } else if (event instanceof GitProgressEvent.Message(String message)) {
-                        GitLog.LOGGER.debug("Git Fetch All Remotes Message - {}", message);
-                    }
-                });
+                try (BackgroundActivities.Handle activity = BackgroundActivities.shared()
+                    .start("railroad.activity.git_fetch")) {
+                    this.gitClient.fetchAllRemotes(repository, GitOutputListener.NO_OP,
+                        GitListeners.activity(activity));
+                }
+
                 refreshStatusInternal();
                 for (GitRemote remote : getRemotes()) {
-                    runOnFxThread(() -> this.remoteFetchTimestamps.put(remote.name(), System.currentTimeMillis()));
+                    JavaFXUtils.runOnApplicationThread(
+                        () -> this.remoteFetchTimestamps.put(remote.name(), System.currentTimeMillis()));
                 }
             }
         });
@@ -1449,12 +1532,14 @@ public class GitManager {
             GitRepository repository = this.gitRepository.get();
             if (repository != null) {
                 this.gitClient.pruneAllRemotes(repository, GitOutputListener.NO_OP, event -> {
-                    if (event instanceof GitProgressEvent.Percentage(String phase, int percent)) {
-                        GitLog.LOGGER.debug("Git Prune All Remotes Progress - {}: {}%", phase, percent);
+                    if (event instanceof GitProgressEvent.Percentage percentage) {
+                        GitLog.LOGGER.debug("Git Prune All Remotes Progress - {}: {}%", percentage.phase(),
+                            percentage.percent());
                     } else if (event instanceof GitProgressEvent.Message(String message)) {
                         GitLog.LOGGER.debug("Git Prune All Remotes Message - {}", message);
                     }
                 });
+
                 refreshStatusInternal();
             }
         });
@@ -1468,12 +1553,13 @@ public class GitManager {
             GitRepository repository = this.gitRepository.get();
             if (repository != null) {
                 this.gitClient.gc(repository, GitOutputListener.NO_OP, event -> {
-                    if (event instanceof GitProgressEvent.Percentage(String phase, int percent)) {
-                        GitLog.LOGGER.debug("Git Prune Progress - {}: {}%", phase, percent);
+                    if (event instanceof GitProgressEvent.Percentage percentage) {
+                        GitLog.LOGGER.debug("Git Prune Progress - {}: {}%", percentage.phase(), percentage.percent());
                     } else if (event instanceof GitProgressEvent.Message(String message)) {
                         GitLog.LOGGER.debug("Git Prune Message - {}", message);
                     }
                 });
+
                 refreshStatusInternal();
             }
         });
@@ -1603,14 +1689,6 @@ public class GitManager {
             return remotes.getFirst();
 
         return null;
-    }
-
-    private void runOnFxThread(Runnable action) {
-        if (Platform.isFxApplicationThread()) {
-            action.run();
-        } else {
-            Platform.runLater(action);
-        }
     }
 
     /**

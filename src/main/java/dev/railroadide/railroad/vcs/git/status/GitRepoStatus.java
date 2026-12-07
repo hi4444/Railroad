@@ -15,4 +15,5 @@ public record GitRepoStatus(
     int ahead,
     int behind,
     List<GitFileChange> changes
-) {}
+) {
+}

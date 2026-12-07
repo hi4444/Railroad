@@ -15,6 +15,10 @@ import org.gradle.tooling.model.DomainObjectSet;
 
 import java.util.*;
 
+/**
+ * Builds a dependency tree grouped by module and configuration, retaining transitive dependency children.
+ * Omits configurations without dependencies and sorts sibling nodes by name, ignoring case.
+ */
 public class GradleDependencyTreeBuilder implements GradleTreeBuilder<RailroadConfiguration> {
     @Override
     public TreeItem<GradleTreeElement> buildTree(Project project, List<RailroadConfiguration> elements) {
@@ -79,7 +83,10 @@ public class GradleDependencyTreeBuilder implements GradleTreeBuilder<RailroadCo
         return root;
     }
 
-    private void addDependencies(TreeItem<GradleTreeElement> parent, Collection<? extends RailroadDependency> dependencies) {
+    private void addDependencies(
+        TreeItem<GradleTreeElement> parent,
+        Collection<? extends RailroadDependency> dependencies
+    ) {
         if (dependencies == null)
             return;
 
@@ -100,8 +107,7 @@ public class GradleDependencyTreeBuilder implements GradleTreeBuilder<RailroadCo
                 GradleTreeElement element = item.getValue();
                 return element == null ? "" : element.getName();
             },
-            String.CASE_INSENSITIVE_ORDER
-        );
+            String.CASE_INSENSITIVE_ORDER);
 
         FXCollections.sort(node.getChildren(), comparator);
         for (TreeItem<GradleTreeElement> child : node.getChildren()) {

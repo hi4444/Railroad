@@ -15,8 +15,14 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+/**
+ * Provides built-in Java inspections for {@link JavaSemanticRules#FALLTHROUGH_CASE_IN_SWITCH}.
+ */
 @RegisteredInspection
 public class CoreFallthroughCaseInSwitchInspection implements JavaInspectionRuleProvider {
+    /**
+     * Stable identifier used to register this inspection provider.
+     */
     public static final String ID = "railroad:core-fallthrough-case-in-switch";
 
     @Override
@@ -32,9 +38,7 @@ public class CoreFallthroughCaseInSwitchInspection implements JavaInspectionRule
                 JavaSemanticRules.FALLTHROUGH_CASE_IN_SWITCH.defaultSeverity(),
                 JavaSemanticRules.FALLTHROUGH_CASE_IN_SWITCH.messageTemplate(),
                 Set.of("core", "switch"),
-                CoreFallthroughCaseInSwitchInspection::reportFallthroughCasesInSwitch
-            )
-        );
+                CoreFallthroughCaseInSwitchInspection::reportFallthroughCasesInSwitch));
     }
 
     private static void reportFallthroughCasesInSwitch(JavaRuleContext context, JavaInspectionRuleReporter reporter) {
@@ -47,7 +51,8 @@ public class CoreFallthroughCaseInSwitchInspection implements JavaInspectionRule
 
             for (int i = 0; i < rules.size() - 1; i++) {
                 SyntaxNode switchRule = rules.get(i);
-                if (CoreDefiniteAssignmentInspection.isArrowSwitchRule(switchRule)) // TODO: Possibly extract this method into JavaRuleContext
+                if (CoreDefiniteAssignmentInspection.isArrowSwitchRule(switchRule)) // TODO: Possibly extract this
+                                                                                    // method into JavaRuleContext
                     continue;
 
                 if (!canRuleFallThrough(context, switchRule))

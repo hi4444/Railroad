@@ -18,6 +18,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+/**
+ * Owns a project's observable run configurations and selection and persists configuration-list changes.
+ */
 public class RunConfigurationManager {
     private static final String RUN_CONFIGURATIONS_FILE = "run_configs.json";
 
@@ -28,6 +31,11 @@ public class RunConfigurationManager {
 
     private final Project project;
 
+    /**
+     * Loads a project's persisted configurations and registers automatic persistence for list changes.
+     *
+     * @param project the project whose configurations are managed
+     */
     public RunConfigurationManager(Project project) {
         this.project = project;
         readConfigurations();
@@ -60,6 +68,8 @@ public class RunConfigurationManager {
      * Remove a run configuration from this project.
      *
      * @param configuration The run configuration to remove.
+     *
+     * @return whether the configuration was present and removed
      */
     public boolean removeConfiguration(RunConfiguration<?> configuration) {
         return this.configurations.remove(configuration);
@@ -82,6 +92,8 @@ public class RunConfigurationManager {
      * Update an existing run configuration.
      *
      * @param configuration The run configuration to update.
+     *
+     * @return the replaced configuration, or {@code null} if no configuration with the same UUID exists
      */
     public @Nullable RunConfiguration<?> updateConfiguration(@NotNull RunConfiguration<?> configuration) {
         int index = getIndexByUUID(configuration.uuid());
@@ -129,8 +141,8 @@ public class RunConfigurationManager {
     /**
      * Checks if a run configuration name is duplicate within the same type.
      *
-     * @param name         The name to check.
-     * @param type         The run configuration type.
+     * @param name The name to check.
+     * @param type The run configuration type.
      * @param excludeUUIDs UUIDs to exclude from the check.
      * @return True if the name can be accepted, false otherwise.
      */
@@ -144,7 +156,7 @@ public class RunConfigurationManager {
      * Writes the current run configurations to the project's data store.
      */
     private void writeRunConfigurations() {
-        var jsonArray = new JsonArray();
+        JsonArray jsonArray = new JsonArray();
         for (RunConfiguration<?> config : this.configurations) {
             jsonArray.add(RunConfiguration.toJson(config));
         }
@@ -157,14 +169,28 @@ public class RunConfigurationManager {
      */
     private void readConfigurations() {
         ProjectDataStore dataStore = this.project.getDataStore();
-        dataStore.readJson(RUN_CONFIGURATIONS_FILE, JsonArray.class).ifPresent(jsonArray -> {
+        dataStore.readJson(RUN_CONFIGURATIONS_FILE, JsonElement.class).ifPresent(configRoot -> {
+            JsonArray jsonArray;
+            if (configRoot.isJsonArray()) {
+                jsonArray = configRoot.getAsJsonArray();
+            } else if (configRoot.isJsonObject()) {
+                jsonArray = new JsonArray(1);
+                jsonArray.add(configRoot.getAsJsonObject());
+            } else {
+                Railroad.LOGGER.warn("Skipping invalid run configuration data for project {}: {}",
+                    this.project.getPath(),
+                    configRoot);
+                return;
+            }
+
             List<RunConfiguration<?>> runConfigurations = new ArrayList<>(jsonArray.size());
             for (JsonElement element : jsonArray) {
                 try {
                     RunConfiguration<?> config = RunConfiguration.fromJson(element.getAsJsonObject());
                     runConfigurations.add(config);
                 } catch (Exception exception) {
-                    Railroad.LOGGER.error("Failed to load run configuration for project: {}", this.project.getPath(), exception);
+                    Railroad.LOGGER.error("Failed to load run configuration for project: {}", this.project.getPath(),
+                        exception);
                 }
             }
 

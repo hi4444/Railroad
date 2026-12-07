@@ -1,10 +1,15 @@
 package dev.railroadide.railroad.gradle.ui;
 
 import dev.railroadide.railroad.Railroad;
+import dev.railroadide.railroad.Services;
+import dev.railroadide.railroad.command.CommandButtons;
+import dev.railroadide.railroad.command.CommandContext;
+import dev.railroadide.railroad.command.GradleCommands;
 import dev.railroadide.railroad.gradle.GradleSettings;
 import dev.railroadide.railroad.gradle.model.GradleBuildModel;
 import dev.railroadide.railroad.gradle.model.GradleModelListener;
 import dev.railroadide.railroad.gradle.project.GradleManager;
+import dev.railroadide.railroad.gradle.service.GradleModelService;
 import dev.railroadide.railroad.gradle.ui.deps.GradleDependenciesPane;
 import dev.railroadide.railroad.gradle.ui.task.GradleTasksPane;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
@@ -12,6 +17,7 @@ import dev.railroadide.railroad.ui.RRButton;
 import dev.railroadide.railroad.ui.RRHBox;
 import dev.railroadide.railroad.ui.RRToggleButton;
 import dev.railroadide.railroad.ui.RRVBox;
+import dev.railroadide.railroad.ui.id.UIIds;
 import dev.railroadide.railroad.ui.localized.LocalizedTab;
 import dev.railroadide.railroad.ui.localized.LocalizedTooltip;
 import dev.railroadide.railroad.ui.styling.ButtonSize;
@@ -28,65 +34,59 @@ import org.kordamp.ikonli.Ikon;
 import org.kordamp.ikonli.fontawesome6.FontAwesomeSolid;
 import org.kordamp.ikonli.javafx.StackedFontIcon;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * A pane that provides tools for interacting with Gradle, including task execution and dependency management.
+ */
 @Getter
 public class GradleToolsPane extends RRVBox {
+    private final GradleManager gradleManager;
+    private ButtonBase downloadSourcesButton;
+    private ButtonBase toggleOfflineButton;
     private final TabPane tabPane;
     private final Tab tasksTab;
     private final Tab dependenciesTab;
 
+    /**
+     * Constructs a new GradleToolsPane for the specified project.
+     *
+     * @param project the project for which to create the Gradle tools pane
+     */
     public GradleToolsPane(Project project) {
         super();
         getStyleClass().add("gradle-tools-pane");
 
-        GradleManager gradleManager = project.getGradleManager();
-        var modelService = gradleManager.getGradleModelService();
+        this.gradleManager = project.getGradleManager();
+        GradleModelService modelService = gradleManager.getGradleModelService();
 
-        var syncButton = createButtonBarButton(
+        ButtonBase syncButton = createButtonBarButton(
             FontAwesomeSolid.SYNC,
             "railroad.gradle.tools.button.sync.tooltip",
             "sync-button",
-            false
-        );
-        syncButton.setOnAction(event ->
-            gradleManager.getGradleModelService().refreshModel(true));
+            false);
+        CommandButtons.bind(syncButton, GradleCommands.SYNC,
+            () -> CommandContext.withArgument(project, this, gradleManager));
 
-        var downloadSourcesButton = createButtonBarButton(
+        downloadSourcesButton = createButtonBarButton(
             FontAwesomeSolid.DOWNLOAD,
             "railroad.gradle.tools.button.downloadsources.tooltip",
             "download-sources-button",
-            false
-        );
-        downloadSourcesButton.setOnAction(event -> {
-            Railroad.LOGGER.info("Downloading Gradle sources...");
-            downloadSourcesButton.setDisable(true);
-            gradleManager.downloadAllSources().whenComplete((ignored, throwable) -> {
-                if (throwable != null) {
-                    Railroad.LOGGER.error("Failed to download Gradle sources", throwable);
-                } else {
-                    Railroad.LOGGER.info("Gradle sources downloaded successfully");
-                }
-
-                Platform.runLater(() -> downloadSourcesButton.setDisable(false));
-            });
-        });
+            false);
+        CommandButtons.bind(downloadSourcesButton, GradleCommands.DOWNLOAD_SOURCES,
+            () -> CommandContext.withArgument(project, this, this));
 
         var offlineIcon = new StackedFontIcon();
         offlineIcon.setIconCodes(FontAwesomeSolid.WIFI, FontAwesomeSolid.SLASH);
-        var toggleOfflineButton = createButtonBarButton(
+        toggleOfflineButton = createButtonBarButton(
             offlineIcon,
             "railroad.gradle.tools.button.toggleoffline.tooltip",
             "toggle-offline-button",
-            true
-        );
-        toggleOfflineButton.setOnAction(event -> {
-            GradleSettings gradleSettings = gradleManager.getGradleSettings();
-            boolean newOfflineMode = !gradleSettings.isOfflineMode();
-            gradleSettings.setOfflineMode(newOfflineMode);
-            gradleManager.saveSettings();
-            ((RRToggleButton) toggleOfflineButton).setSelected(newOfflineMode);
-        });
+            true);
+        CommandButtons.bind(toggleOfflineButton, GradleCommands.TOGGLE_OFFLINE,
+            () -> CommandContext.withArgument(project, this, this));
 
-        var listener = new GradleModelListener() {
+        var modelListener = new GradleModelListener() {
             private void setButtonsDisabled(boolean disabled) {
                 Platform.runLater(() -> {
                     syncButton.setDisable(disabled);
@@ -110,7 +110,16 @@ public class GradleToolsPane extends RRVBox {
                 setButtonsDisabled(false);
             }
         };
-        modelService.addListener(listener);
+
+        var modelListenerRegistered = new AtomicBoolean(true);
+        modelService.addListener(modelListener);
+        sceneProperty().addListener((_, _, newScene) -> {
+            if (newScene == null && modelListenerRegistered.compareAndSet(true, false)) {
+                modelService.removeListener(modelListener);
+            } else if (newScene != null && modelListenerRegistered.compareAndSet(false, true)) {
+                modelService.addListener(modelListener);
+            }
+        });
 
         var buttonBar = new RRHBox(2, syncButton, downloadSourcesButton, toggleOfflineButton);
         buttonBar.getStyleClass().add("gradle-tools-buttonbar");
@@ -118,7 +127,8 @@ public class GradleToolsPane extends RRVBox {
         getChildren().add(buttonBar);
 
         this.tasksTab = new LocalizedTab("railroad.gradle.tools.tasks", new GradleTasksPane(project));
-        this.dependenciesTab = new LocalizedTab("railroad.gradle.tools.dependencies", new GradleDependenciesPane(project));
+        this.dependenciesTab = new LocalizedTab("railroad.gradle.tools.dependencies",
+            new GradleDependenciesPane(project));
 
         this.tabPane = new TabPane(tasksTab, dependenciesTab);
         tabPane.getStyleClass().add("gradle-tools-tabpane");
@@ -127,6 +137,8 @@ public class GradleToolsPane extends RRVBox {
         VBox.setVgrow(tabPane, Priority.ALWAYS);
 
         modelService.refreshModel(false);
+
+        Services.UI_MANAGER.assignWhileAttached(UIIds.Gradle.GRADLE_TOOLS, this);
     }
 
     private static ButtonBase createButtonBarButton(Ikon ikon, String tooltipKey, String styleClass, boolean toggle) {
@@ -181,11 +193,58 @@ public class GradleToolsPane extends RRVBox {
         return button;
     }
 
+    /**
+     * Checks if the tasks tab is currently selected.
+     *
+     * @return true if the tasks tab is selected, false otherwise
+     */
     public boolean isTasksTabSelected() {
         return this.tabPane.getSelectionModel().getSelectedItem() == tasksTab;
     }
 
+    /**
+     * Checks if the dependencies tab is currently selected.
+     *
+     * @return true if the dependencies tab is selected, false otherwise
+     */
     public boolean isDependenciesTabSelected() {
         return this.tabPane.getSelectionModel().getSelectedItem() == dependenciesTab;
+    }
+
+    /**
+     * Runs the existing download sources operation.
+     */
+    public void downloadSources() {
+        Railroad.LOGGER.info("Downloading Gradle sources...");
+        downloadSourcesButton.setDisable(true);
+        gradleManager.downloadAllSources().whenComplete((_, throwable) -> {
+            if (throwable != null) {
+                Railroad.LOGGER.error("Failed to download Gradle sources", throwable);
+            } else {
+                Railroad.LOGGER.info("Gradle sources downloaded successfully");
+            }
+
+            Platform.runLater(() -> downloadSourcesButton.setDisable(false));
+        });
+    }
+
+    /**
+     * Runs the existing toggle offline operation.
+     */
+    public void toggleOffline() {
+        GradleSettings gradleSettings = gradleManager.getGradleSettings();
+        boolean newOfflineMode = !gradleSettings.isOfflineMode();
+        gradleSettings.setOfflineMode(newOfflineMode);
+        gradleManager.saveSettings();
+        ((RRToggleButton) toggleOfflineButton).setSelected(newOfflineMode);
+    }
+
+    /**
+     * Checks whether the source-download control is available.
+     *
+     * @return whether downloading can be started
+     */
+    public boolean canDownloadSources() {
+        return !downloadSourcesButton.isDisable();
     }
 }

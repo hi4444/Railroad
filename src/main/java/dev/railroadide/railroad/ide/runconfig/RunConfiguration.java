@@ -16,6 +16,8 @@ import java.util.concurrent.CompletableFuture;
 /**
  * Represents a single run configuration entry that can be exposed through the IDE toolbar.
  * A configuration stores presentation metadata and callbacks for run, debug, and stop actions.
+ *
+ * @param <D> the type-specific run configuration data
  */
 @EqualsAndHashCode
 @ToString
@@ -174,7 +176,8 @@ public final class RunConfiguration<D extends RunConfigurationData> {
             .filter(entry -> Objects.equals(entry.getValue(), config.type()))
             .map(Map.Entry::getKey)
             .findFirst()
-            .orElseThrow(() -> new IllegalStateException(config.type().getClass().getSimpleName() + " not registered in registry")));
+            .orElseThrow(() -> new IllegalStateException(
+                config.type().getClass().getSimpleName() + " not registered in registry")));
         json.add("data", Railroad.GSON.toJsonTree(config.data()));
         return json;
     }
@@ -184,6 +187,8 @@ public final class RunConfiguration<D extends RunConfigurationData> {
      *
      * @param json the JSON object to deserialize
      * @return the deserialized run configuration
+     *
+     * @param <D> the type-specific run configuration data
      */
     @SuppressWarnings("unchecked")
     public static <D extends RunConfigurationData> RunConfiguration<D> fromJson(JsonObject json) {

@@ -1,15 +1,22 @@
 package dev.railroadide.railroad.ide.projectexplorer;
 
-import com.kodedu.terminalfx.Terminal;
-import com.panemu.tiwulfx.control.dock.DetachableTabPane;
 import dev.railroadide.railroad.Railroad;
 import dev.railroadide.railroad.Services;
-import dev.railroadide.railroad.ide.IDESetup;
-import dev.railroadide.railroad.ide.language.EditorOpenView;
-import dev.railroadide.railroad.ide.language.LanguageSupport;
-import dev.railroadide.railroad.ide.language.LanguageSupportRegistry;
-import dev.railroadide.railroad.ide.language.impl.ImageLanguageSupport;
-import dev.railroadide.railroad.ide.language.impl.PlainTextLanguageSupport;
+import dev.railroadide.railroad.ide.sst.document.api.*;
+import dev.railroadide.railroad.ide.sst.request.api.*;
+import dev.railroadide.railroad.ide.ProjectWorkspaceConfiguration;
+import dev.railroadide.railroad.ide.sst.provider.api.ProviderExecutor;
+import java.time.Duration;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.concurrent.CompletableFuture;
+import dev.railroadide.railroad.command.CommandButtons;
+import dev.railroadide.railroad.command.CommandContext;
+import dev.railroadide.railroad.command.Commands;
+import dev.railroadide.railroad.command.ExplorerTarget;
+import dev.railroadide.railroad.gradle.model.GradleBuildModel;
+import dev.railroadide.railroad.gradle.model.GradleModelListener;
+import dev.railroadide.railroad.gradle.service.GradleModelService;
 import dev.railroadide.railroad.ide.language.index.ProjectLanguageIndexCoordinator;
 import dev.railroadide.railroad.ide.projectexplorer.dialog.CopyModalDialog;
 import dev.railroadide.railroad.ide.projectexplorer.dialog.CreateFileDialog;
@@ -17,20 +24,15 @@ import dev.railroadide.railroad.ide.projectexplorer.dialog.DeleteDialog;
 import dev.railroadide.railroad.ide.projectexplorer.task.FileCopyTask;
 import dev.railroadide.railroad.ide.projectexplorer.task.SearchTask;
 import dev.railroadide.railroad.ide.projectexplorer.task.WatchTask;
-import dev.railroadide.railroad.ide.ui.IDEWelcomePane;
-import dev.railroadide.railroad.ide.ui.ImageViewerPane;
-import dev.railroadide.railroad.ide.ui.MarkdownPreviewPane;
-import dev.railroadide.railroad.ide.ui.codeeditor.TextEditorPane;
-import dev.railroadide.railroad.ide.ui.setup.TerminalFactory;
-import dev.railroadide.railroad.plugin.defaults.FileSystemDocument;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
-import dev.railroadide.railroad.plugin.spi.events.DocumentEvent;
+import dev.railroadide.railroad.project.facet.FacetManager;
+import dev.railroadide.railroad.settings.Settings;
 import dev.railroadide.railroad.settings.keybinds.KeybindContexts;
 import dev.railroadide.railroad.settings.keybinds.KeybindHandler;
-import dev.railroadide.railroad.ui.RRBorderPane;
 import dev.railroadide.railroad.ui.RRButton;
 import dev.railroadide.railroad.ui.RRTextField;
 import dev.railroadide.railroad.ui.RRVBox;
+import dev.railroadide.railroad.ui.id.UIIds;
 import dev.railroadide.railroad.ui.localized.LocalizedTooltip;
 import dev.railroadide.railroad.ui.styling.ButtonSize;
 import dev.railroadide.railroad.ui.styling.ButtonVariant;
@@ -42,158 +44,318 @@ import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
-import javafx.concurrent.WorkerStateEvent;
 import javafx.geometry.Pos;
+import javafx.geometry.Side;
 import javafx.scene.Node;
-import javafx.scene.Parent;
 import javafx.scene.control.*;
-import javafx.scene.input.*;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
+import javafx.scene.input.Dragboard;
+import javafx.scene.input.TransferMode;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
-import org.jetbrains.annotations.NotNull;
+import javafx.scene.layout.VBox;
 import org.kordamp.ikonli.fontawesome6.FontAwesomeSolid;
+import org.kordamp.ikonli.fontawesome6.FontAwesomeRegular;
 import org.kordamp.ikonli.javafx.FontIcon;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.*;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.function.BiConsumer;
+import javafx.beans.binding.Bindings;
+import dev.railroadide.railroad.ide.language.index.ProjectLanguageIndexService;
 
-public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeListener {
+/**
+ * Project filesystem browser with search, file operations, watching, and editor navigation.
+ */
+public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeListener, AutoCloseable {
     private static boolean fileChangeListenerEnabled = true;
     private final Project project;
     private final ExecutorService executorService = Executors.newFixedThreadPool(3);
-    private final ProjectLanguageIndexCoordinator projectLanguageIndexCoordinator;
+    private final SstScheduler.Scope indexRequests = SstScheduler.shared().newScope();
+    private final Future<ProjectLanguageIndexCoordinator> projectLanguageIndexCoordinator;
     private final StringProperty messageProperty = new SimpleStringProperty();
     private final TreeView<PathItem> treeView = new TreeView<>();
     private final TextField searchField;
-    private final ObservableList<String> searchListItems = FXCollections.observableArrayList();
-    private final StringProperty searchProperty = new SimpleStringProperty();
-    private final List<String> searchList = new ArrayList<>();
+    private final ShutdownHooks.Registration shutdownRegistration;
+    private boolean closed;
+    private volatile ProjectStructure structure = ProjectStructure.EMPTY;
+    private GradleModelService gradleModels;
+    private final GradleModelListener gradleModelListener = new GradleModelListener() {
+        @Override
+        public void modelReloadStarted() {
+        }
 
-    public ProjectExplorerPane(Project project, RRBorderPane mainPane) {
+        @Override
+        public void modelReloadSucceeded(GradleBuildModel model) {
+            updateStructure(ProjectStructure.fromGradle(model));
+        }
+
+        @Override
+        public void modelReloadFailed(Throwable error) {
+        }
+    };
+
+    private final BiConsumer<Boolean, Boolean> compactPackagesListener = (_, _) -> Platform.runLater(() -> {
+        if (!closed) {
+            refreshProjectExplorer();
+        }
+    });
+
+    /**
+     * Builds the project tree and starts filesystem watching that keeps project indexes current.
+     *
+     * @param project project displayed by the explorer
+     */
+    public ProjectExplorerPane(Project project) {
         this.project = project;
-        this.projectLanguageIndexCoordinator = new ProjectLanguageIndexCoordinator(project.getPath());
-        Path rootPath = project.getPath();
-        getStyleClass().add("rr-project-explorer");
-
-        this.searchField = new RRTextField("railroad.ide.project_explorer.search_field");
-        this.searchField.getStyleClass().add("rr-search-field");
-
-        var header = createModernHeader(project);
-
-        this.treeView.getSelectionModel().setSelectionMode(SelectionMode.SINGLE);
-        this.treeView.setRoot(new PathTreeItem(new PathItem(rootPath)));
-        this.treeView.setEditable(true);
-        this.treeView.getStyleClass().add("rr-tree-view");
-        this.treeView.setCellFactory(param -> {
-            var cell = new PathTreeCell(project, messageProperty, mainPane);
-            handleDragDrop(cell);
-            return cell;
+        shutdownRegistration = ShutdownHooks.registerHook(() -> {
+            indexRequests.close();
+            executorService.shutdownNow();
         });
-        this.treeView.getRoot().setExpanded(true);
-        this.treeView.prefHeightProperty().bind(heightProperty().subtract(60));
-        this.treeView.setOnKeyReleased(event -> {
-            TreeItem<PathItem> selectedItem = this.treeView.getSelectionModel().getSelectedItem();
-            if (selectedItem == null)
-                return;
 
-            PathItem item = selectedItem.getValue();
-            if (event.getCode() == KeyCode.ENTER) {
-                event.consume();
+        ProjectLanguageIndexService.Session indexSession = Services.PROJECT_LANGUAGE_INDEX_SERVICE.session(project);
+        this.projectLanguageIndexCoordinator = submitIndex("initialize", _ -> {
+            try {
+                return new ProjectLanguageIndexCoordinator(project, indexSession);
+            } catch (RuntimeException exception) {
+                Railroad.LOGGER.error("Failed to initialize project indexes for {}", project.getPath(), exception);
+                throw exception;
+            }
+        });
 
-                if (Files.isDirectory(item.getPath())) {
-                    this.treeView.getSelectionModel().selectNext();
-                } else {
-                    ProjectExplorerPane.openFile(project, item, mainPane);
+        try {
+            Path rootPath = project.getPath();
+            getStyleClass().add("rr-project-explorer");
+
+            this.searchField = new RRTextField("railroad.ide.project_explorer.search_field");
+            this.searchField.getStyleClass().add("rr-search-field");
+
+            Node header = createModernHeader(project);
+
+            this.treeView.getSelectionModel().setSelectionMode(SelectionMode.SINGLE);
+            this.treeView
+                .setRoot(new PathTreeItem(new PathItem(rootPath), Settings.COMPACT_MIDDLE_PACKAGES.getValue()));
+            this.treeView.setEditable(true);
+            this.treeView.getStyleClass().add("rr-tree-view");
+            this.treeView.setCellFactory(_ -> {
+                var cell = new PathTreeCell(messageProperty, () -> structure);
+                handleDragDrop(cell);
+                return cell;
+            });
+
+            this.treeView.getSelectionModel().selectedItemProperty().addListener((_, _, selectedItem) -> {
+                if (selectedItem == null)
+                    return;
+
+                Path selectedPath = selectedItem.getValue().getPath();
+                if (Files.isRegularFile(selectedPath)) {
+                    Services.EDITOR_TAB_MANAGER.openPreview(selectedPath);
                 }
+            });
 
-                return;
+            this.treeView.getRoot().setExpanded(true);
+            this.treeView.setMinHeight(0);
+            VBox.setVgrow(this.treeView, Priority.ALWAYS);
+            sortTreeItems(this.treeView.getRoot());
+
+            handleSearchEvents(rootPath);
+            trackProjectStructure(rootPath);
+
+            var watchTask = new WatchTask(rootPath, this);
+            this.executorService.submit(watchTask);
+
+            getChildren().addAll(header, this.treeView);
+
+            KeybindHandler.registerCapture(KeybindContexts.of("railroad:project_explorer"), this.treeView);
+
+            Services.UI_MANAGER.assignWhileAttached(UIIds.IDE.PROJECT_EXPLORER, this);
+            Settings.COMPACT_MIDDLE_PACKAGES.addListener(compactPackagesListener);
+        } catch (RuntimeException | Error failure) {
+            try {
+                close();
+            } catch (RuntimeException cleanup) {
+                Throwable cause = failure;
+                cause.addSuppressed(cleanup);
             }
 
-            if (event.getCode() == KeyCode.DELETE) {
-                event.consume();
+            throw failure;
+        }
+    }
 
-                DeleteDialog.open(item.getPath());
-                return;
-            }
+    private void trackProjectStructure(Path rootPath) {
+        if (!project.hasFacet(FacetManager.GRADLE)) {
+            structure = ProjectStructure.conventional(rootPath);
+            return;
+        }
 
-            if (event.getCode() == KeyCode.C && event.isControlDown()) {
-                event.consume();
+        gradleModels = project.getGradleManager().getGradleModelService();
+        gradleModels.addListener(gradleModelListener);
+        gradleModels.getCachedModel().ifPresent(model -> updateStructure(ProjectStructure.fromGradle(model)));
+    }
 
-                ProjectExplorerPane.copy(item);
-                return;
-            }
+    private void updateStructure(ProjectStructure updated) {
+        structure = updated;
+        if (Platform.isFxApplicationThread()) {
+            treeView.refresh();
+        } else {
+            Platform.runLater(() -> {
+                if (!closed) {
+                    treeView.refresh();
+                }
+            });
+        }
+    }
 
-            if (event.getCode() == KeyCode.X && event.isControlDown()) {
-                event.consume();
+    private <T> CompletableFuture<T> submitIndex(Object key, Function<RequestContext, T> operation) {
+        WorkspaceSnapshot workspace = Services.IDE_STATE.getDocumentStore().map(DocumentStore::capture)
+            .filter(snapshot -> snapshot.projectId().equals(project.getId()))
+            .orElseGet(() -> new WorkspaceSnapshot(project.getId(), Map.of(),
+                ProjectWorkspaceConfiguration.initial(project), 0));
+        var cancellation = new CancellationTokenSource();
+        Duration budget = Duration.ofMinutes(5);
+        var context = new WorkspaceRequestContext(workspace, cancellation.token(), Deadline.after(budget));
+        return indexRequests.submit(key, RequestPriority.BACKGROUND_INDEXING, context, cancellation,
+            () -> ProviderExecutor.shared().executeWithContext("project-index", context, budget, operation));
+    }
 
-                ProjectExplorerPane.cut((PathTreeItem) selectedItem, this.treeView);
-                return;
-            }
+    @Override
+    public void close() {
+        if (closed)
+            return;
 
-            if (event.getCode() == KeyCode.N && event.isControlDown()) {
-                event.consume();
+        closed = true;
+        Settings.COMPACT_MIDDLE_PACKAGES.removeListener(compactPackagesListener);
+        if (gradleModels != null) {
+            gradleModels.removeListener(gradleModelListener);
+        }
 
-                CreateFileDialog.open(getScene().getWindow(), item.getPath(), event.isShiftDown() ? FileCreateType.FOLDER : FileCreateType.FILE);
-                return;
-            }
+        shutdownRegistration.close();
+        indexRequests.close();
+        projectLanguageIndexCoordinator.cancel(true);
+        executorService.shutdownNow();
+    }
 
-            if (event.getCode() == KeyCode.R && event.isControlDown()) {
-                event.consume();
-
-                ((PathTreeCell) selectedItem.getGraphic()).startEdit();
-                return;
-            }
-
-            if (event.getCode() == KeyCode.O && event.isControlDown()) {
-                event.consume();
-
-                ProjectExplorerPane.openInExplorer(item.getPath());
-                return;
-            }
-
-            if (event.getCode() == KeyCode.T && event.isControlDown()) {
-                event.consume();
-
-                ProjectExplorerPane.openInTerminal(item, mainPane);
-                return;
+    /**
+     * Opens the selected file in the editor, or advances the selection for a directory.
+     */
+    public void openSelectedItem() {
+        selectedTreeItem().ifPresent(selectedItem -> {
+            PathItem item = selectedItem.getValue();
+            if (Files.isDirectory(item.getPath())) {
+                this.treeView.getSelectionModel().selectNext();
+            } else {
+                Services.EDITOR_TAB_MANAGER.open(item.getPath());
             }
         });
-        sortTreeItems(this.treeView.getRoot());
-
-        handleSearchEvents(rootPath);
-
-        warmProjectLanguageIndexes();
-
-        var watchTask = new WatchTask(rootPath, this);
-        this.executorService.submit(watchTask);
-
-        getChildren().addAll(header, this.treeView);
-
-        KeybindHandler.registerCapture(KeybindContexts.of("railroad:project_explorer"), this.treeView);
-
-        ShutdownHooks.addHook(this.executorService::shutdownNow);
     }
 
-    private void warmProjectLanguageIndexes() {
-        executorService.submit(projectLanguageIndexCoordinator::warmIndexes);
+    /**
+     * Prompts to delete the selected filesystem entry.
+     */
+    public void deleteSelectedItem() {
+        selectedTreeItem().ifPresent(selectedItem -> DeleteDialog.open(selectedItem.getValue().getPath()));
     }
 
+    /**
+     * Marks the selected entry for a clipboard move.
+     */
+    public void cutSelectedItem() {
+        selectedTreeItem().ifPresent(selectedItem -> cut((PathTreeItem) selectedItem, this.treeView));
+    }
+
+    /**
+     * Copies the selected filesystem entry to the clipboard.
+     */
+    public void copySelectedItem() {
+        selectedTreeItem().ifPresent(selectedItem -> copy(selectedItem.getValue()));
+    }
+
+    /**
+     * Pastes clipboard files into the selected entry.
+     */
+    public void pasteIntoSelectedItem() {
+        selectedTreeItem().ifPresent(selectedItem -> paste(selectedItem.getValue()));
+    }
+
+    /**
+     * Opens the creation dialog using the selected entry as its target path.
+     *
+     * @param type kind of file or directory to create
+     */
+    public void createFileInSelectedItem(FileCreateType type) {
+        selectedTreeItem().ifPresent(
+            selectedItem -> CreateFileDialog.open(getScene().getWindow(), selectedItem.getValue().getPath(), type));
+    }
+
+    /**
+     * Starts inline editing of the selected entry's name.
+     */
+    public void renameSelectedItem() {
+        selectedTreeItem().ifPresent(selectedItem -> commandTarget().rename());
+    }
+
+    /**
+     * Reveals the selected entry in the system file explorer.
+     */
+    public void openSelectedItemInExplorer() {
+        selectedTreeItem().ifPresent(selectedItem -> FileUtils.openInExplorer(selectedItem.getValue().getPath()));
+    }
+
+    /**
+     * Opens a terminal for the selected filesystem entry.
+     */
+    public void openSelectedItemInTerminal() {
+        selectedTreeItem().ifPresent(selectedItem -> FileUtils.openInTerminal(selectedItem.getValue().getPath()));
+    }
+
+    /**
+     * Captures the current explorer selection for command dispatch.
+     *
+     * @return explicit selected-entry target
+     */
+    public ExplorerTarget commandTarget() {
+        return new ExplorerTarget(treeView, treeView.getSelectionModel().getSelectedItem(),
+            getScene() == null ? null : getScene().getWindow());
+    }
+
+    private ExplorerTarget rootCommandTarget() {
+        return new ExplorerTarget(treeView, treeView.getRoot(), getScene().getWindow());
+    }
+
+    private Optional<TreeItem<PathItem>> selectedTreeItem() {
+        return Optional.ofNullable(this.treeView.getSelectionModel().getSelectedItem());
+    }
+
+    /**
+     * Suspends filesystem change handling across project explorer panes.
+     */
     public static void disableFileChangeListener() {
         fileChangeListenerEnabled = false;
     }
 
+    /**
+     * Enables filesystem change handling across project explorer panes.
+     */
     public static void enableFileChangeListener() {
         fileChangeListenerEnabled = true;
     }
 
+    /**
+     * Places the entry on the clipboard for moving and updates cut markers in the tree.
+     *
+     * @param pathItem filesystem tree item
+     * @param treeView tree containing the item and any previous cut selection
+     */
     public static void cut(PathTreeItem pathItem, TreeView<PathItem> treeView) {
         pathItem.getValue().setCut(true);
 
@@ -205,7 +367,7 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
 
                 // we need to find the cells that match the path and set them to not cut
                 TreeItem<PathItem> rootItem = treeView.getRoot();
-                TreeItem<PathItem> item = ((ProjectExplorerPane) treeView.getParent()).findOrCreateTreeItem(rootItem, path);
+                TreeItem<PathItem> item = PathTreeItem.find(rootItem, path);
                 if (item == null)
                     continue;
 
@@ -213,30 +375,40 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
             }
         }
 
-        var content = new ClipboardContent();
+        ClipboardContent content = new ClipboardContent();
         content.putFiles(List.of(pathItem.getValue().getPath().toFile()));
         content.putString("cut");
         clipboard.setContent(content);
     }
 
+    /**
+     * Places the entry on the system clipboard for copying.
+     *
+     * @param item filesystem item to operate on
+     */
     public static void copy(PathItem item) {
         var clipboard = Clipboard.getSystemClipboard();
-        var content = new ClipboardContent();
+        ClipboardContent content = new ClipboardContent();
         content.putFiles(List.of(item.getPath().toFile()));
         clipboard.setContent(content);
     }
 
+    /**
+     * Copies clipboard files into the target entry, prompting on conflicts and removing cut sources.
+     *
+     * @param item filesystem item to operate on
+     */
     public static void paste(PathItem item) {
         var clipboard = Clipboard.getSystemClipboard();
         if (clipboard.hasFiles()) {
-            var files = clipboard.getFiles();
+            List<File> files = clipboard.getFiles();
             boolean isCut = clipboard.hasString() && clipboard.getString().equals("cut");
             for (File file : files) {
-                var targetPath = Path.of(item.getPath().toAbsolutePath().toString(), file.getName());
+                Path targetPath = Path.of(item.getPath().toAbsolutePath().toString(), file.getName());
                 if (Files.exists(targetPath, LinkOption.NOFOLLOW_LINKS)) {
                     var replaceProperty = new SimpleBooleanProperty();
                     CopyModalDialog.open(replaceProperty);
-                    replaceProperty.addListener((observable, oldValue, newValue) -> {
+                    replaceProperty.addListener((_, _, newValue) -> {
                         if (newValue) {
                             new FileCopyTask(file.toPath(), targetPath).run();
                         }
@@ -262,160 +434,11 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
         }
     }
 
-    public static void openInExplorer(Path path) {
-        FileUtils.openInExplorer(path);
-    }
-
-    public static void openInTerminal(PathItem item, RRBorderPane mainPane) {
-        Path path = item.getPath();
-
-        Optional<DetachableTabPane> pane = IDESetup.findBestPaneForTerminal(mainPane);
-        pane.ifPresent(detachableTabPane -> {
-            Terminal terminal = TerminalFactory.create(Files.isDirectory(path) ? path : path.getParent());
-            if (!Files.isDirectory(path)) {
-                terminal.onTerminalFxReady(() -> terminal.command(path.getFileName().toString()));
-            }
-
-            Tab terminalTab = detachableTabPane.addTab("Terminal (" +
-                detachableTabPane.getTabs()
-                    .stream()
-                    .filter(tab -> tab.getContent() instanceof Terminal)
-                    .count()
-                + ")", terminal);
-
-            detachableTabPane.getSelectionModel().select(terminalTab);
-        });
-    }
-
-    public static void openFile(Project project, PathItem item, RRBorderPane mainPane) {
-        Path path = item.getPath();
-        if (Files.isDirectory(path))
-            return;
-        Path normalizedPath = path.toAbsolutePath().normalize();
-
-        LanguageSupport support = LanguageSupportRegistry.find(path)
-            .orElseGet(() -> FileUtils.isBinaryFile(path)
-                ? (FileUtils.isImageFile(path) ? ImageLanguageSupport.INSTANCE : null)
-                : PlainTextLanguageSupport.INSTANCE);
-        if (support == null) {
-            FileUtils.openInDefaultApplication(path);
-            Railroad.EVENT_BUS.publish(new DocumentEvent(
-                new FileSystemDocument(path.getFileName().toString(), path, LanguageSupportRegistry.resolveLanguageId(path)),
-                DocumentEvent.EventType.OPENED
-            ));
-            return;
-        }
-
-        Optional<OpenTabLocation> existing = findOpenTab(mainPane, normalizedPath);
-        if (existing.isPresent()) {
-            OpenTabLocation location = existing.get();
-            location.tabPane().getSelectionModel().select(location.tab());
-            if (location.tab().getContent() instanceof TextEditorPane textEditorPane) {
-                Services.DOCUMENT_EDITOR_STATE.setActiveEditor(textEditorPane, support.languageId());
-            } else {
-                Services.DOCUMENT_EDITOR_STATE.setActiveEditor(null, null);
-            }
-
-            return;
-        }
-
-        Optional<DetachableTabPane> pane = IDESetup.findBestPaneForFiles(mainPane);
-        pane.ifPresent(detachableTabPane -> {
-            String fileName = path.getFileName().toString();
-
-            // Check if there's a welcome tab to replace
-            Tab welcomeTab = detachableTabPane.getTabs().stream()
-                .filter(tab -> tab.getContent() instanceof IDEWelcomePane)
-                .findFirst()
-                .orElse(null);
-
-            EditorOpenView editorOpenView = support.open(project, path);
-            if (editorOpenView == null) {
-                FileUtils.openInDefaultApplication(path);
-                Railroad.EVENT_BUS.publish(new DocumentEvent(new FileSystemDocument(path.getFileName().toString(), path, support.languageId()), DocumentEvent.EventType.OPENED));
-                return;
-            }
-
-            TextEditorPane activeEditorPane = editorOpenView.activeEditor();
-            Services.DOCUMENT_EDITOR_STATE.setActiveEditor(activeEditorPane, support.languageId());
-
-            Node content = editorOpenView.content();
-            Tab tab;
-            if (welcomeTab != null) {
-                welcomeTab.setContent(content);
-                welcomeTab.setText(fileName);
-                tab = welcomeTab;
-            } else {
-                tab = detachableTabPane.addTab(fileName, content);
-            }
-
-            detachableTabPane.getSelectionModel().select(tab);
-
-            var document = new FileSystemDocument(fileName, path, support.languageId());
-            Railroad.EVENT_BUS.publish(new DocumentEvent(document, DocumentEvent.EventType.OPENED));
-            Railroad.EVENT_BUS.publish(new DocumentEvent(document, DocumentEvent.EventType.ACTIVATED));
-
-            tab.setOnClosed(event -> {
-                Railroad.EVENT_BUS.publish(new DocumentEvent(document, DocumentEvent.EventType.CLOSED));
-                if (tab.isSelected()) {
-                    Railroad.EVENT_BUS.publish(new DocumentEvent(document, DocumentEvent.EventType.DEACTIVATED));
-                }
-            });
-
-            tab.setOnSelectionChanged(event -> {
-                if (tab.isSelected()) {
-                    Railroad.EVENT_BUS.publish(new DocumentEvent(document, DocumentEvent.EventType.ACTIVATED));
-                    Services.DOCUMENT_EDITOR_STATE.setActiveEditor(activeEditorPane, support.languageId());
-                } else {
-                    Railroad.EVENT_BUS.publish(new DocumentEvent(document, DocumentEvent.EventType.DEACTIVATED));
-                    Services.DOCUMENT_EDITOR_STATE.setActiveEditor(null, null);
-                }
-            });
-        });
-    }
-
-    private static Optional<OpenTabLocation> findOpenTab(RRBorderPane mainPane, Path path) {
-        return collectTabPanes(mainPane).stream()
-            .flatMap(tabPane -> tabPane.getTabs().stream()
-                .filter(tab -> tabMatchesPath(tab, path))
-                .map(tab -> new OpenTabLocation(tabPane, tab)))
-            .findFirst();
-    }
-
-    private static boolean tabMatchesPath(Tab tab, Path path) {
-        Node content = tab.getContent();
-        if (content instanceof TextEditorPane textEditorPane)
-            return textEditorPane.getFilePath().toAbsolutePath().normalize().equals(path);
-
-        if (content instanceof MarkdownPreviewPane markdownPreviewPane)
-            return markdownPreviewPane.getMarkdownFile().toAbsolutePath().normalize().equals(path);
-
-        if (content instanceof ImageViewerPane imageViewerPane) {
-            Path imagePath = imageViewerPane.getImagePath();
-            return imagePath != null && imagePath.toAbsolutePath().normalize().equals(path);
-        }
-
-        return false;
-    }
-
-    private static List<DetachableTabPane> collectTabPanes(Parent parent) {
-        List<DetachableTabPane> panes = new ArrayList<>();
-        collectTabPanes(parent, panes);
-        return panes;
-    }
-
-    private static void collectTabPanes(Parent parent, List<DetachableTabPane> panes) {
-        if (parent instanceof DetachableTabPane tabPane) {
-            panes.add(tabPane);
-        }
-
-        for (Node child : parent.getChildrenUnmodifiable()) {
-            if (child instanceof Parent childParent) {
-                collectTabPanes(childParent, panes);
-            }
-        }
-    }
-
+    /**
+     * Recursively expands the subtree, loading children as needed.
+     *
+     * @param treeItem root of the subtree to update
+     */
     public static void expandAll(TreeItem<PathItem> treeItem) {
         treeItem.setExpanded(true);
         for (TreeItem<PathItem> child : treeItem.getChildren()) {
@@ -423,6 +446,11 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
         }
     }
 
+    /**
+     * Recursively collapses the subtree.
+     *
+     * @param treeItem root of the subtree to update
+     */
     public static void collapseAll(TreeItem<PathItem> treeItem) {
         treeItem.setExpanded(false);
         for (TreeItem<PathItem> child : treeItem.getChildren()) {
@@ -431,26 +459,29 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
     }
 
     private Node createModernHeader(Project project) {
-        var header = new HBox();
+        var header = new VBox();
         header.getStyleClass().add("project-explorer-header");
-        header.setAlignment(Pos.CENTER_LEFT);
+        var titleRow = new HBox();
+        titleRow.getStyleClass().add("project-explorer-title-row");
+        titleRow.setAlignment(Pos.CENTER_LEFT);
 
         // Project icon and name
         var projectInfo = new HBox();
         projectInfo.getStyleClass().add("project-explorer-project-info");
         projectInfo.setAlignment(Pos.CENTER_LEFT);
-        var projectIcon = new FontIcon(FontAwesomeSolid.FOLDER_OPEN);
+        var projectIcon = new FontIcon(FontAwesomeRegular.FOLDER);
         projectIcon.getStyleClass().add("project-icon");
-        projectIcon.setIconSize(16);
         var projectName = new Label(project.getAlias());
         projectName.getStyleClass().add("project-name");
-        projectName.setMinWidth(Label.USE_PREF_SIZE); // Prevent truncation
+        projectName.setMinWidth(0);
+        projectName.setTooltip(new Tooltip(project.getAlias()));
+        projectInfo.setMinWidth(0);
+        HBox.setHgrow(projectInfo, Priority.ALWAYS);
         projectInfo.getChildren().addAll(projectIcon, projectName);
 
         // Search field
-        this.searchField.setPromptText("Search files...");
         this.searchField.getStyleClass().add("project-explorer-search-field");
-        HBox.setHgrow(this.searchField, Priority.ALWAYS);
+        this.searchField.setMaxWidth(Double.MAX_VALUE);
 
         // Action buttons
         var actionButtons = new HBox();
@@ -462,38 +493,122 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
         refreshButton.setButtonSize(ButtonSize.SMALL);
         refreshButton.getStyleClass().add("project-explorer-button");
         refreshButton.setTooltip(new LocalizedTooltip("railroad.generic.refresh"));
-        refreshButton.setOnAction(e -> refreshProjectExplorer());
+        CommandButtons.bind(refreshButton, Commands.REFRESH_EXPLORER,
+            () -> CommandContext.withArgument(project, this, this));
 
         var collapseAllButton = new RRButton("", FontAwesomeSolid.COMPRESS_ALT);
         collapseAllButton.setVariant(ButtonVariant.GHOST);
         collapseAllButton.setButtonSize(ButtonSize.SMALL);
         collapseAllButton.getStyleClass().add("project-explorer-button");
         collapseAllButton.setTooltip(new LocalizedTooltip("railroad.generic.collapse_all"));
-        collapseAllButton.setOnAction(e -> ProjectExplorerPane.collapseAll(this.treeView.getRoot()));
+        CommandButtons.bind(collapseAllButton, Commands.COLLAPSE_EXPLORER,
+            () -> CommandContext.withArgument(project, this, rootCommandTarget()));
 
         var expandAllButton = new RRButton("", FontAwesomeSolid.EXPAND_ALT);
         expandAllButton.setVariant(ButtonVariant.GHOST);
         expandAllButton.setButtonSize(ButtonSize.SMALL);
         expandAllButton.getStyleClass().add("project-explorer-button");
         expandAllButton.setTooltip(new LocalizedTooltip("railroad.generic.expand_all"));
-        expandAllButton.setOnAction(e -> ProjectExplorerPane.expandAll(this.treeView.getRoot()));
+        CommandButtons.bind(expandAllButton, Commands.EXPAND_EXPLORER,
+            () -> CommandContext.withArgument(project, this, rootCommandTarget()));
 
         actionButtons.getChildren().addAll(refreshButton, collapseAllButton, expandAllButton);
 
-        // Layout: projectInfo | searchField | actionButtons
-        header.getChildren().addAll(projectInfo, this.searchField, actionButtons);
+        // Keep search usable even when the dock is narrow or the project name is long.
+        titleRow.getChildren().addAll(projectInfo, actionButtons);
+        header.getChildren().addAll(titleRow, this.searchField);
         HBox.setHgrow(actionButtons, Priority.NEVER);
-        HBox.setHgrow(projectInfo, Priority.NEVER);
-        // The search field will take up the remaining space, but not shrink projectInfo
+        actionButtons.setMinWidth(HBox.USE_PREF_SIZE);
+
+        var searchButton = new RRButton("", FontAwesomeSolid.SEARCH);
+        searchButton.setVariant(ButtonVariant.GHOST);
+        searchButton.setButtonSize(ButtonSize.SMALL);
+        searchButton.getStyleClass().add("project-explorer-button");
+        var searchTooltip = new LocalizedTooltip("railroad.ide.project_explorer.search_field");
+        searchButton.setTooltip(searchTooltip);
+        searchButton.accessibleTextProperty().bind(searchTooltip.textProperty());
+
+        var popupSearch = new RRTextField("railroad.ide.project_explorer.search_field");
+        popupSearch.getStyleClass().add("project-explorer-search-field");
+        popupSearch.textProperty().bindBidirectional(searchField.textProperty());
+        popupSearch.prefWidthProperty().bind(searchField.fontProperty().map(font -> font.getSize() * 20));
+        popupSearch.setMinWidth(TextField.USE_PREF_SIZE);
+        var searchMenu = new ContextMenu(new CustomMenuItem(popupSearch, false));
+        searchButton.setOnAction(_ -> {
+            searchMenu.show(searchButton, Side.BOTTOM, 0, 0);
+            popupSearch.requestFocus();
+        });
+
+        searchMenu.setOnHidden(_ -> searchButton.requestFocus());
+        sceneProperty().addListener((_, _, scene) -> {
+            if (scene == null) {
+                searchMenu.hide();
+            }
+        });
+
+        var narrow = Bindings.createBooleanBinding(
+            () -> header.getWidth() - header.getInsets().getLeft()
+                - header.getInsets().getRight() < searchField.getFont().getSize() * 14,
+            header.widthProperty(), header.insetsProperty(), searchField.fontProperty());
+        searchField.visibleProperty().bind(narrow.not());
+        searchField.managedProperty().bind(searchField.visibleProperty());
+        searchButton.visibleProperty().bind(narrow);
+        searchButton.managedProperty().bind(searchButton.visibleProperty());
+        narrow.addListener((_, _, isNarrow) -> {
+            if (!isNarrow) {
+                searchMenu.hide();
+            }
+        });
+
+        actionButtons.getChildren().addFirst(searchButton);
 
         return header;
     }
 
-    private void refreshProjectExplorer() {
-        Path rootPath = Path.of(this.treeView.getRoot().getValue().getPath().toString());
-        this.treeView.setRoot(new PathTreeItem(new PathItem(rootPath)));
-        this.treeView.getRoot().setExpanded(true);
-        sortTreeItems(this.treeView.getRoot());
+    /**
+     * Refreshes the project tree using the existing filesystem scan.
+     */
+    public void refreshProjectExplorer() {
+        if (!searchField.getText().isBlank()) {
+            search(searchField.getText());
+            return;
+        }
+
+        List<Path> expanded = new ArrayList<>();
+        collectExpandedPaths(treeView.getRoot(), expanded);
+        Path selected = selectedTreeItem().map(item -> item.getValue().getPath()).orElse(null);
+        treeView
+            .setRoot(new PathTreeItem(new PathItem(project.getPath()), Settings.COMPACT_MIDDLE_PACKAGES.getValue()));
+        ((PathTreeItem) treeView.getRoot()).restoreExpanded();
+        restoreExpandedPaths(treeView.getRoot(), expanded);
+        if (selected != null) {
+            revealPath(selected);
+        }
+    }
+
+    private static void restoreExpandedPaths(TreeItem<PathItem> root, List<Path> expanded) {
+        for (Path path : expanded) {
+            TreeItem<PathItem> item = PathTreeItem.find(root, path);
+            while (item != null) {
+                if (item instanceof PathTreeItem pathTreeItem) {
+                    pathTreeItem.restoreExpanded();
+                } else {
+                    item.setExpanded(true);
+                }
+
+                item = item.getParent();
+            }
+        }
+    }
+
+    private static void collectExpandedPaths(TreeItem<PathItem> item, List<Path> expanded) {
+        if (!item.isExpanded())
+            return;
+
+        expanded.add(item.getValue().getPath());
+        for (TreeItem<PathItem> child : getLoadedChildren(item)) {
+            collectExpandedPaths(child, expanded);
+        }
     }
 
     @Override
@@ -501,25 +616,47 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
         if (!fileChangeListenerEnabled)
             return;
 
-        projectLanguageIndexCoordinator.handleFileChange(path, kind);
+        try {
+            // This callback runs on the watcher thread. Wait here so changes observed
+            // during initialization are applied after the initial index is ready.
+            ProjectLanguageIndexCoordinator coordinator = projectLanguageIndexCoordinator.get();
+            submitIndex(path, request -> {
+                coordinator.handleFileChange(path, kind, request);
+                return null;
+            }).get();
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            return;
+        } catch (CancellationException exception) {
+            Services.PROJECT_LANGUAGE_INDEX_SERVICE.invalidateProject(project);
+            return;
+        } catch (ExecutionException exception) {
+            Services.PROJECT_LANGUAGE_INDEX_SERVICE.invalidateProject(project);
+            Railroad.LOGGER.warn("Project index update was not completed for {}; invalidating cached indexes", path,
+                exception.getCause());
+        }
+
         if (kind != StandardWatchEventKinds.ENTRY_CREATE && kind != StandardWatchEventKinds.ENTRY_DELETE)
             return;
 
+        // A new sibling can split a compact package; deletion can join it again.
         Platform.runLater(() -> {
-            // Refresh the tree view based on the kind of event
-            if (kind == StandardWatchEventKinds.ENTRY_CREATE) {
-                addPathToTree(path);
-            } else if (kind == StandardWatchEventKinds.ENTRY_DELETE) {
-                removePathFromTree(path);
-            }/* else if (kind == StandardWatchEventKinds.ENTRY_MODIFY) {
+            if (closed)
+                return;
 
-            }*/
+            if (!searchField.getText().isBlank()) {
+                search(searchField.getText());
+                return;
+            }
 
-            String searchValue = searchField.getText();
-            if (!searchValue.isBlank()) {
-                var searchTask = new SearchTask(treeView.getRoot().getValue().getPath(), searchValue);
-                searchTask.setOnSucceeded(event -> updateTreeViewWithSearchResults(searchTask.getMatchedPaths()));
-                executorService.submit(searchTask);
+            List<Path> expanded = new ArrayList<>();
+            collectExpandedPaths(treeView.getRoot(), expanded);
+            TreeItem<PathItem> selected = treeView.getSelectionModel().getSelectedItem();
+            ((PathTreeItem) treeView.getRoot()).refresh(path);
+            restoreExpandedPaths(treeView.getRoot(), expanded);
+            if (selected != null) {
+                treeView.getSelectionModel()
+                    .select(PathTreeItem.find(treeView.getRoot(), selected.getValue().getPath()));
             }
         });
     }
@@ -529,9 +666,8 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
             TreeItem<PathItem> item = cell.getTreeItem();
             if (item != null && item.isLeaf()) {
                 Dragboard dragboard = cell.startDragAndDrop(TransferMode.COPY);
-                var content = new ClipboardContent();
-                @SuppressWarnings("ArraysAsListWithZeroOrOneArgument") // Using List.of would produce an unmodifiable list
-                List<File> files = Arrays.asList(item.getValue().getPath().toFile());
+                ClipboardContent content = new ClipboardContent();
+                List<File> files = List.of(item.getValue().getPath().toFile());
                 content.putFiles(files);
                 dragboard.setContent(content);
                 event.consume();
@@ -540,9 +676,10 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
 
         cell.setOnDragOver(event -> {
             TreeItem<PathItem> item = cell.getTreeItem();
-            if ((item != null && !item.isLeaf()) && event.getGestureSource() != cell && event.getDragboard().hasFiles()) {
+            if ((item != null && !item.isLeaf()) && event.getGestureSource() != cell
+                && event.getDragboard().hasFiles()) {
                 Path targetPath = cell.getTreeItem().getValue().getPath();
-                var sourceCell = (PathTreeCell) event.getGestureSource();
+                PathTreeCell sourceCell = (PathTreeCell) event.getGestureSource();
                 Path sourceParentPath = sourceCell.getTreeItem().getValue().getPath().getParent();
                 if (sourceParentPath.compareTo(targetPath) != 0) {
                     event.acceptTransferModes(TransferMode.COPY);
@@ -554,9 +691,11 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
 
         cell.setOnDragEntered(event -> {
             TreeItem<PathItem> item = cell.getTreeItem();
-            if ((item != null && !item.isLeaf()) && event.getGestureSource() != cell && event.getDragboard().hasFiles()) {
+            if ((item != null && !item.isLeaf()) && event.getGestureSource() != cell
+                && event.getDragboard().hasFiles()) {
                 Path targetPath = cell.getTreeItem().getValue().getPath();
-                var sourceCell = (PathTreeCell) event.getGestureSource(); // TODO: This breaks if from external source
+                PathTreeCell sourceCell = (PathTreeCell) event.getGestureSource(); // TODO: This breaks if from external
+                                                                                   // source
                 Path sourceParentPath = sourceCell.getTreeItem().getValue().getPath().getParent();
                 if (sourceParentPath.compareTo(targetPath) != 0) {
                     cell.getStyleClass().add("project-explorer-drag-target");
@@ -576,16 +715,15 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
             boolean success = false;
             if (dragboard.hasFiles()) {
                 Path sourcePath = dragboard.getFiles().getFirst().toPath();
-                var targetPath = Path.of(
+                Path targetPath = Path.of(
                     cell.getTreeItem().getValue().getPath().toAbsolutePath().toString(),
-                    sourcePath.getFileName().toString()
-                );
+                    sourcePath.getFileName().toString());
 
                 if (Files.exists(targetPath, LinkOption.NOFOLLOW_LINKS)) {
                     Platform.runLater(() -> {
                         var replaceProperty = new SimpleBooleanProperty();
                         CopyModalDialog.open(replaceProperty);
-                        replaceProperty.addListener((observable, oldValue, newValue) -> {
+                        replaceProperty.addListener((_, _, newValue) -> {
                             if (newValue) {
                                 this.executorService.submit(new FileCopyTask(sourcePath, targetPath));
                             }
@@ -595,9 +733,8 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
                     var task = new FileCopyTask(sourcePath, targetPath);
                     this.executorService.submit(task);
 
-                    task.setOnSucceeded(value -> Platform.runLater(() -> {
-                        var item = new PathTreeItem(new PathItem(targetPath));
-                        cell.getTreeItem().getChildren().add(item);
+                    task.setOnSucceeded(_ -> Platform.runLater(() -> {
+                        refreshProjectExplorer();
                     }));
                 }
 
@@ -610,108 +747,56 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
     }
 
     private void handleSearchEvents(Path rootPath) {
-        this.searchField.textProperty().addListener((observable, oldValue, newValue) -> {
-            this.searchListItems.clear();
-
-            if (newValue.isBlank()) {
-                resetTreeView(rootPath);
-                return;
-            }
-
-            var searchTask = new SearchTask(rootPath, newValue);
-            this.searchList.clear();
-            this.searchProperty.bind(searchTask.resultProperty());
-            searchTask.setOnSucceeded((WorkerStateEvent stateEvent) -> {
-                this.searchListItems.addAll(this.searchList);
-                updateTreeViewWithSearchResults(searchTask.getMatchedPaths());
-            });
-
-            this.executorService.submit(searchTask);
-        });
-
-        this.searchProperty.addListener((observable, oldValue, newValue) -> {
-            if (newValue != null) {
-                this.searchList.add(newValue);
+        searchField.textProperty().addListener((_, _, query) -> {
+            if (query.isBlank()) {
+                searchGeneration++;
+                treeView.setRoot(new PathTreeItem(new PathItem(rootPath), Settings.COMPACT_MIDDLE_PACKAGES.getValue()));
+                treeView.getRoot().setExpanded(true);
+            } else {
+                search(query);
             }
         });
     }
 
-    private void updateTreeViewWithSearchResults(List<Path> matchedPaths) {
-        TreeItem<PathItem> rootItem = treeView.getRoot();
-        rootItem.getChildren().clear();
+    private long searchGeneration;
 
-        for (Path path : matchedPaths) {
-            TreeItem<PathItem> parentItem = findOrCreateTreeItem(rootItem, path.getParent());
-            if (isMissingPath(parentItem, path)) {
-                TreeItem<PathItem> newItem = new PathTreeItem(new PathItem(path));
-                parentItem.getChildren().add(newItem);
+    private void search(String query) {
+        long generation = ++searchGeneration;
+        var task = new SearchTask(project.getPath(), query);
+        task.setOnSucceeded(_ -> {
+            if (!closed && generation == searchGeneration) {
+                updateTreeViewWithSearchResults(task.getMatchedPaths());
             }
+        });
+
+        executorService.submit(task);
+    }
+
+    private void updateTreeViewWithSearchResults(List<Path> matchedPaths) {
+        var root = PathTreeItem.filtered(project.getPath());
+        for (Path path : matchedPaths) {
+            findOrCreateTreeItem(root, path);
         }
 
-        filterTreeItems(rootItem, matchedPaths);
-        sortTreeItems(rootItem);
-        expandAllFolders(rootItem);
+        PathTreeItem.compactFilteredPackages(root, Settings.COMPACT_MIDDLE_PACKAGES.getValue());
+        sortTreeItems(root);
+        treeView.setRoot(root);
+        expandAllFolders(root);
     }
 
     private TreeItem<PathItem> findOrCreateTreeItem(TreeItem<PathItem> rootItem, Path path) {
         if (path == null || path.equals(rootItem.getValue().getPath()))
             return rootItem;
 
-        // Recursively create parent items
-        TreeItem<PathItem> parentItem = findOrCreateTreeItem(rootItem, path.getParent());
-
-        // Check if the current item already exists
-        TreeItem<PathItem> currentItem = findTreeItemRecursive(parentItem, path);
-        if (currentItem == null) {
-            currentItem = new PathTreeItem(new PathItem(path));
-            parentItem.getChildren().add(currentItem);
+        TreeItem<PathItem> parent = findOrCreateTreeItem(rootItem, path.getParent());
+        for (TreeItem<PathItem> child : parent.getChildren()) {
+            if (child.getValue().getPath().equals(path))
+                return child;
         }
 
-        return currentItem;
-    }
-
-    private void filterTreeItems(TreeItem<PathItem> parentItem, List<Path> matchedPaths) {
-        if (parentItem != null && !parentItem.getChildren().isEmpty()) {
-            parentItem.getChildren().removeIf(child -> !isPathMatched(child.getValue().getPath(), matchedPaths));
-            for (TreeItem<PathItem> child : parentItem.getChildren()) {
-                filterTreeItems(child, matchedPaths);
-            }
-        }
-    }
-
-    private boolean isPathMatched(Path path, List<Path> matchedPaths) {
-        for (Path matchedPath : matchedPaths) {
-            if (matchedPath.startsWith(path)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private void resetTreeView(Path rootPath) {
-        TreeItem<PathItem> rootItem = treeView.getRoot();
-        rootItem.getChildren().clear();
-
-        try {
-            Files.walkFileTree(rootPath, new SimpleFileVisitor<>() {
-                @Override
-                public @NotNull FileVisitResult visitFile(@NotNull Path file, @NotNull BasicFileAttributes attrs) {
-                    addPathToTree(file);
-                    return FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public @NotNull FileVisitResult preVisitDirectory(@NotNull Path dir, @NotNull BasicFileAttributes attrs) {
-                    addPathToTree(dir);
-                    return FileVisitResult.CONTINUE;
-                }
-            });
-        } catch (IOException exception) {
-            Railroad.LOGGER.error("Error while walking file tree", exception);
-        }
-
-        sortTreeItems(rootItem);
+        var item = PathTreeItem.filtered(path);
+        parent.getChildren().add(item);
+        return item;
     }
 
     private void sortTreeItems(TreeItem<PathItem> parentItem) {
@@ -727,47 +812,9 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
         }
     }
 
-    private void addPathToTree(Path path) {
-        TreeItem<PathItem> parentItem = findTreeItem(path.getParent());
-        if (parentItem != null && isMissingPath(parentItem, path)) {
-            PathItem newItem = new PathItem(path);
-            TreeItem<PathItem> newTreeItem = new PathTreeItem(newItem);
-            parentItem.getChildren().add(newTreeItem);
-            sortTreeItems(parentItem);
-        }
-    }
-
-    private void removePathFromTree(Path path) {
-        TreeItem<PathItem> itemToRemove = findTreeItem(path);
-        if (itemToRemove != null && itemToRemove.getParent() != null) {
-            TreeItem<PathItem> parentItem = itemToRemove.getParent();
-            parentItem.getChildren().remove(itemToRemove);
-            sortTreeItems(parentItem);
-        }
-    }
-
-    private TreeItem<PathItem> findTreeItem(Path path) {
-        return findTreeItemRecursive(treeView.getRoot(), path);
-    }
-
-    private TreeItem<PathItem> findTreeItemRecursive(TreeItem<PathItem> currentItem, Path path) {
-        if (currentItem.getValue().getPath().equals(path)) {
-            return currentItem;
-        }
-
-        for (TreeItem<PathItem> child : getLoadedChildren(currentItem)) {
-            TreeItem<PathItem> result = findTreeItemRecursive(child, path);
-            if (result != null) {
-                return result;
-            }
-        }
-        return null;
-    }
-
     private static ObservableList<TreeItem<PathItem>> getLoadedChildren(TreeItem<PathItem> item) {
-        if (item instanceof PathTreeItem pathTreeItem && !pathTreeItem.areChildrenLoaded()) {
+        if (item instanceof PathTreeItem pathTreeItem && !pathTreeItem.areChildrenLoaded())
             return FXCollections.emptyObservableList();
-        }
 
         return item.getChildren();
     }
@@ -781,16 +828,41 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
         }
     }
 
-    private boolean isMissingPath(TreeItem<PathItem> parentItem, Path path) {
-        for (TreeItem<PathItem> child : parentItem.getChildren()) {
-            if (child.getValue().getPath().equals(path)) {
-                return false;
-            }
-        }
+    /**
+     * Resolves a directory from the current explorer selection.
+     *
+     * @return selected directory, the selected file's parent, or the project root if nothing is selected
+     */
+    public Path getSelectedDirectory() {
+        TreeItem<PathItem> selected = treeView.getSelectionModel().getSelectedItem();
 
-        return true;
+        if (selected == null)
+            return project.getPath();
+
+        Path path = selected.getValue().getPath();
+        return Files.isDirectory(path) ? path : path.getParent();
     }
 
-    private record OpenTabLocation(DetachableTabPane tabPane, Tab tab) {
+    /**
+     * Expands ancestors and selects the requested path within the project tree.
+     *
+     * @param path filesystem path to operate on
+     */
+    public void revealPath(Path path) {
+        TreeItem<PathItem> item = findTreeItemForReveal(path);
+        if (item != null) {
+            TreeItem<PathItem> parent = item.getParent();
+            while (parent != null) {
+                parent.setExpanded(true);
+                parent = parent.getParent();
+            }
+
+            treeView.getSelectionModel().select(item);
+            treeView.scrollTo(treeView.getRow(item));
+        }
+    }
+
+    private TreeItem<PathItem> findTreeItemForReveal(Path path) {
+        return PathTreeItem.find(treeView.getRoot(), path);
     }
 }

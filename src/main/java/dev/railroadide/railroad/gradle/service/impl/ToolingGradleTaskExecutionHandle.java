@@ -43,7 +43,7 @@ public class ToolingGradleTaskExecutionHandle implements GradleTaskExecutionHand
      *
      * @param request the Gradle task execution request
      */
-    ToolingGradleTaskExecutionHandle(GradleTaskExecutionRequest request) {
+    public ToolingGradleTaskExecutionHandle(GradleTaskExecutionRequest request) {
         this.request = request;
     }
 
@@ -72,7 +72,7 @@ public class ToolingGradleTaskExecutionHandle implements GradleTaskExecutionHand
      *
      * @param tokenSource the CancellationTokenSource to attach
      */
-    void attachCancellationToken(CancellationTokenSource tokenSource) {
+    public void attachCancellationToken(CancellationTokenSource tokenSource) {
         this.cancellationTokenSource = tokenSource;
     }
 
@@ -81,7 +81,7 @@ public class ToolingGradleTaskExecutionHandle implements GradleTaskExecutionHand
      *
      * @param port the debug port number
      */
-    void setDebugPort(int port) {
+    public void setDebugPort(int port) {
         this.debugPort = port;
     }
 
@@ -121,11 +121,23 @@ public class ToolingGradleTaskExecutionHandle implements GradleTaskExecutionHand
     /**
      * Updates the current state of the task and notifies listeners.
      *
-     * @param newState    the new state of the task
-     * @param messageKey  the message key for status updates
+     * @param newState the new state of the task
+     * @param messageKey the message key for status updates
      * @param messageArgs optional arguments for the message
      */
-    void updateState(GradleTaskState newState, String messageKey, Object... messageArgs) {
+    public void updateState(GradleTaskState newState, String messageKey, Object... messageArgs) {
+        updateProgress(newState, -1, messageKey, messageArgs);
+    }
+
+    /**
+     * Updates the current state and progress of the task and notifies listeners.
+     *
+     * @param newState the new state of the task
+     * @param fraction completed fraction between 0 and 1, or a negative value when progress is unknown
+     * @param messageKey the message key for status updates
+     * @param messageArgs optional arguments for the message
+     */
+    public void updateProgress(GradleTaskState newState, double fraction, String messageKey, Object... messageArgs) {
         this.state = newState;
 
         var progressEvent = new GradleTaskProgressEvent(
@@ -133,15 +145,14 @@ public class ToolingGradleTaskExecutionHandle implements GradleTaskExecutionHand
             newState,
             messageKey,
             messageArgs,
-            -1.0, // unknown progress for now
-            Instant.now()
-        );
+            fraction,
+            Instant.now());
         for (Consumer<GradleTaskProgressEvent> listener : progressListeners) {
             listener.accept(progressEvent);
         }
 
         var statusEvent = new GradleTaskStatusEvent(id, newState, messageKey, messageArgs);
-        for (var listener : statusListeners) {
+        for (Consumer<GradleTaskStatusEvent> listener : statusListeners) {
             listener.accept(statusEvent);
         }
     }
@@ -151,11 +162,11 @@ public class ToolingGradleTaskExecutionHandle implements GradleTaskExecutionHand
      *
      * @param output the output line
      */
-    void emitOutput(String output) {
+    public void emitOutput(String output) {
         outputBuffer.add(output);
 
         var outputEvent = new GradleTaskOutputEvent(id, state, output);
-        for (var listener : outputListeners) {
+        for (Consumer<GradleTaskOutputEvent> listener : outputListeners) {
             listener.accept(outputEvent);
         }
     }
@@ -165,11 +176,11 @@ public class ToolingGradleTaskExecutionHandle implements GradleTaskExecutionHand
      *
      * @param error the error line
      */
-    void emitError(String error) {
+    public void emitError(String error) {
         errorBuffer.add(error);
 
         var errorEvent = new GradleTaskErrorEvent(id, state, error);
-        for (var listener : errorListeners) {
+        for (Consumer<GradleTaskErrorEvent> listener : errorListeners) {
             listener.accept(errorEvent);
         }
     }
@@ -179,7 +190,7 @@ public class ToolingGradleTaskExecutionHandle implements GradleTaskExecutionHand
      *
      * @param future the CompletableFuture representing the task result
      */
-    void setResultFuture(CompletableFuture<GradleTaskExecutionResult> future) {
+    public void setResultFuture(CompletableFuture<GradleTaskExecutionResult> future) {
         this.resultCompletion = future;
     }
 
@@ -188,7 +199,7 @@ public class ToolingGradleTaskExecutionHandle implements GradleTaskExecutionHand
      *
      * @return the output buffer
      */
-    Queue<String> getOutputBuffer() {
+    public Queue<String> getOutputBuffer() {
         return outputBuffer;
     }
 
@@ -197,7 +208,7 @@ public class ToolingGradleTaskExecutionHandle implements GradleTaskExecutionHand
      *
      * @return the error buffer
      */
-    Queue<String> getErrorBuffer() {
+    public Queue<String> getErrorBuffer() {
         return errorBuffer;
     }
 }

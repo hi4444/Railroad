@@ -11,6 +11,9 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+/**
+ * Loads language files from the classpath and registers them in the {@link Language} registry.
+ */
 public final class LanguageRegistryLoader {
     // TODO: This needs to load from any plugin identifier (or railroad) rather than only railroad.
     private static final String FOLDER = "assets/railroad/lang";
@@ -19,6 +22,9 @@ public final class LanguageRegistryLoader {
     private LanguageRegistryLoader() {
     }
 
+    /**
+     * Loads language files from the classpath and registers them in the {@link Language} registry.
+     */
     public static void load() {
         try {
             ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
@@ -33,13 +39,13 @@ public final class LanguageRegistryLoader {
         }
     }
 
-
     private static void discoverFromFileSystem(URL url) throws Exception {
         String protocol = url.getProtocol();
         if ("file".equals(protocol)) {
             try (DirectoryStream<Path> stream = Files.newDirectoryStream(Paths.get(url.toURI()), "*.lang")) {
-                for (Path path : stream)
+                for (Path path : stream) {
                     tryRegisterFromFileName(path.getFileName().toString());
+                }
             }
         } else if ("jar".equals(protocol)) {
             String spec = url.toString();
@@ -50,8 +56,9 @@ public final class LanguageRegistryLoader {
             try (FileSystem fileSystem = FileSystems.newFileSystem(jarUri, Map.of())) {
                 Path dir = fileSystem.getPath(inJarPath);
                 try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir, "*.lang")) {
-                    for (Path path : stream)
+                    for (Path path : stream) {
                         tryRegisterFromFileName(path.getFileName().toString());
+                    }
                 }
             }
         } else {
@@ -61,17 +68,15 @@ public final class LanguageRegistryLoader {
 
     private static void tryRegisterFromFileName(String fileName) {
         Matcher matcher = FILE_PATTERN.matcher(fileName);
-        if (!matcher.matches()) {
+        if (!matcher.matches())
             return;
-        }
 
         String lang = matcher.group(1);
         String country = matcher.group(2);
 
         String fullCode = (lang + "_" + country).toUpperCase(Locale.ROOT);
-        if (Language.REGISTRY.contains(fullCode)) {
+        if (Language.REGISTRY.contains(fullCode))
             return;
-        }
 
         Locale locale = Locale.forLanguageTag(lang + "-" + country.toUpperCase(Locale.ROOT));
         String displayName = locale.getDisplayName(locale);

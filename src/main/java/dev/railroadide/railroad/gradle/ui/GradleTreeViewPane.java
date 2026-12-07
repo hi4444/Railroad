@@ -23,6 +23,12 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
+/**
+ * Displays Gradle model elements in a tree and shows a loading indicator while the model reloads.
+ * Rebuilds the tree when the project's model service supplies a new model.
+ *
+ * @param <T> the model element type displayed by this pane
+ */
 public abstract class GradleTreeViewPane<T> extends RRVBox {
     private final Project project;
     private final TreeView<GradleTreeElement> treeView = new TreeView<>();
@@ -31,6 +37,12 @@ public abstract class GradleTreeViewPane<T> extends RRVBox {
     private final AtomicBoolean isLoading = new AtomicBoolean(true);
     private final AtomicLong reloadGeneration = new AtomicLong();
 
+    /**
+     * Creates a pane that listens for model updates and displays any cached model.
+     *
+     * @param project the Gradle project whose model is displayed
+     * @throws IllegalStateException if the project is not a Gradle project
+     */
     public GradleTreeViewPane(Project project) {
         super();
         this.project = project;
@@ -41,7 +53,7 @@ public abstract class GradleTreeViewPane<T> extends RRVBox {
         loadingContainer.prefHeightProperty().bind(heightProperty());
         loadingContainer.prefWidthProperty().bind(widthProperty());
 
-        treeView.getStyleClass().add("gradle-tasks-tree-view");
+        treeView.getStyleClass().addAll("rr-tree-view", "gradle-tasks-tree-view");
         treeView.setShowRoot(false);
         treeView.setCellFactory(param -> new GradleTreeCell());
         treeView.prefHeightProperty().bind(heightProperty());
@@ -49,7 +61,7 @@ public abstract class GradleTreeViewPane<T> extends RRVBox {
         updateLoadingState();
 
         GradleModelService modelService = project.getGradleManager().getGradleModelService();
-        modelService.addListener(new GradleModelListener() {
+        var modelListener = new GradleModelListener() {
             @Override
             public void modelReloadStarted() {
                 reloadGeneration.incrementAndGet();
@@ -64,9 +76,18 @@ public abstract class GradleTreeViewPane<T> extends RRVBox {
 
             @Override
             public void modelReloadFailed(Throwable error) {
-                Railroad.LOGGER.error("Failed to reload Gradle model", error);
                 isLoading.set(false);
                 updateLoadingState();
+            }
+        };
+
+        var modelListenerRegistered = new AtomicBoolean(true);
+        modelService.addListener(modelListener);
+        sceneProperty().addListener((observable, oldScene, newScene) -> {
+            if (newScene == null && modelListenerRegistered.compareAndSet(true, false)) {
+                modelService.removeListener(modelListener);
+            } else if (newScene != null && modelListenerRegistered.compareAndSet(false, true)) {
+                modelService.addListener(modelListener);
             }
         });
 
@@ -83,9 +104,9 @@ public abstract class GradleTreeViewPane<T> extends RRVBox {
             List<T> elements = new ArrayList<>(getElementsFromModel(modelService, model));
             TreeItem<GradleTreeElement> root = createTreeBuilder().buildTree(project, elements);
             Platform.runLater(() -> {
-                if (generation != reloadGeneration.get()) {
+                if (generation != reloadGeneration.get())
                     return;
-                }
+
                 treeView.setRoot(root);
                 isLoading.set(false);
                 updateLoadingState();

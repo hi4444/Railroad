@@ -7,13 +7,17 @@ import dev.railroadide.railroad.ide.sst.ast.Span;
 import dev.railroadide.railroad.ide.sst.ast.expression.Expression;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 
+/**
+ * A statement that throws the exception produced by an expression.
+ *
+ * @param span source range occupied by this node
+ * @param expression expression producing the exception to throw
+ */
 public record ThrowStatement(
-        Span span,
-        Expression expression
+    Span span,
+    Expression expression
 ) implements Statement {
     @Override
     public AstKind kind() {

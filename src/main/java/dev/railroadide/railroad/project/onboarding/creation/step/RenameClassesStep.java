@@ -15,13 +15,20 @@ import dev.railroadide.railroad.project.onboarding.keys.MinecraftProjectKeys;
 
 import java.nio.file.Path;
 
+/**
+ * Renames the example mod's entrypoint classes and updates their package declarations from project data.
+ * Also updates existing example mixin and config classes, and client sources when split sources are enabled.
+ *
+ * @param files service used to move Java source files and rewrite their contents
+ */
 public record RenameClassesStep(FilesService files) implements CreationStep {
     private static final PrinterConfiguration DEFAULT_PRINTER_CONFIGURATION = new DefaultPrinterConfiguration()
         .addOption(new DefaultConfigurationOption(DefaultPrinterConfiguration.ConfigOption.ORDER_IMPORTS, true))
         .addOption(new DefaultConfigurationOption(DefaultPrinterConfiguration.ConfigOption.INDENT_CASE_IN_SWITCH, true))
         .addOption(new DefaultConfigurationOption(DefaultPrinterConfiguration.ConfigOption.PRINT_COMMENTS, true))
         .addOption(new DefaultConfigurationOption(DefaultPrinterConfiguration.ConfigOption.PRINT_JAVADOC, true))
-        .addOption(new DefaultConfigurationOption(DefaultPrinterConfiguration.ConfigOption.SPACE_AROUND_OPERATORS, true));
+        .addOption(
+            new DefaultConfigurationOption(DefaultPrinterConfiguration.ConfigOption.SPACE_AROUND_OPERATORS, true));
 
     @Override
     public String id() {
@@ -88,7 +95,8 @@ public record RenameClassesStep(FilesService files) implements CreationStep {
             reporter.info("Updating client main class content...");
             String clientContent = files.readString(newClientMainClassPath);
             CompilationUnit clientCompilationUnit = StaticJavaParser.parse(clientContent);
-            clientCompilationUnit.getClassByName("ExampleModClient").ifPresent(c -> c.setName(mainClassName + "Client"));
+            clientCompilationUnit.getClassByName("ExampleModClient")
+                .ifPresent(c -> c.setName(mainClassName + "Client"));
             clientCompilationUnit.setPackageDeclaration(groupId + "." + modId);
             files.writeString(newClientMainClassPath, clientCompilationUnit.toString(DEFAULT_PRINTER_CONFIGURATION));
 

@@ -1,10 +1,15 @@
 package dev.railroadide.railroad.utility;
 
+import com.kodedu.terminalfx.Terminal;
+import dev.railroadide.railroad.Railroad;
+import dev.railroadide.railroad.Services;
+import dev.railroadide.railroad.ide.ui.setup.TerminalFactory;
+import dev.railroadide.railroad.ui.id.UIIds;
 import javafx.scene.Node;
+import javafx.scene.control.Tab;
 import org.kordamp.ikonli.fontawesome6.FontAwesomeRegular;
 import org.kordamp.ikonli.javafx.FontIcon;
 
-import java.awt.*;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -19,9 +24,12 @@ import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
+/**
+ * Utility class for file operations.
+ */
 public final class FileUtils {
     private FileUtils() {
-        // Utility class, no instantiation
+        throw new UnsupportedOperationException("Instantiated utility class");
     }
 
     /**
@@ -48,7 +56,7 @@ public final class FileUtils {
     /**
      * Copies the content of a URL to a file.
      *
-     * @param url  the URL to copy from
+     * @param url the URL to copy from
      * @param path the path to the file to copy to
      * @throws RuntimeException if an error occurs during copying
      */
@@ -63,21 +71,27 @@ public final class FileUtils {
     /**
      * Updates a key-value pair in a properties file.
      *
-     * @param key   the key to update
+     * @param key the key to update
      * @param value the new value for the key
-     * @param file  the properties file to update
+     * @param file the properties file to update
      * @throws IOException if an error occurs during file operations
      */
     public static void updateKeyValuePair(String key, String value, Path file) throws IOException {
         var stringBuilder = new StringBuilder();
 
+        boolean found = false;
         List<String> lines = Files.readAllLines(file);
         for (String line : lines) {
             if (line.startsWith(key + "=")) {
+                found = true;
                 line = key + "=" + value;
             }
 
             stringBuilder.append(line).append("\n");
+        }
+
+        if (!found) {
+            stringBuilder.append(key).append("=").append(value).append("\n");
         }
 
         Files.writeString(file, stringBuilder.toString());
@@ -87,7 +101,7 @@ public final class FileUtils {
      * Unzips a ZIP file to a specified directory.
      *
      * @param fileZip the path to the ZIP file
-     * @param dstDir  the destination directory where the contents will be extracted
+     * @param dstDir the destination directory where the contents will be extracted
      * @throws IOException if an error occurs during unzipping
      */
     public static void unzipFile(Path fileZip, Path dstDir) throws IOException {
@@ -119,12 +133,12 @@ public final class FileUtils {
      * Resolves the path for a ZIP entry to ensure it does not escape the destination directory.
      *
      * @param destinationDir the destination directory
-     * @param zipEntry       the ZIP entry to resolve
+     * @param zipEntry the ZIP entry to resolve
      * @return the resolved path for the ZIP entry
      * @throws IOException if the resolved path is outside the destination directory
      */
     public static Path resolveZipEntryPath(Path destinationDir, ZipEntry zipEntry) throws IOException {
-        var destFile = Path.of(destinationDir.toString(), zipEntry.getName());
+        Path destFile = Path.of(destinationDir.toString(), zipEntry.getName());
 
         if (!destFile.normalize().startsWith(destinationDir))
             throw new IOException("Bad zip entry: " + zipEntry.getName());
@@ -194,15 +208,16 @@ public final class FileUtils {
     /**
      * Checks if a directory is empty, including its subdirectories.
      *
-     * @param directory  the directory to check
-     * @param onEmpty    action to perform if the directory is empty
+     * @param directory the directory to check
+     * @param onEmpty action to perform if the directory is empty
      * @param onNotEmpty action to perform if the directory is not empty
      * @return true if the directory is empty, false otherwise
      */
     public static boolean isDirectoryEmpty(Path directory, Runnable onEmpty, Runnable onNotEmpty) {
         try {
             if (Files.notExists(directory)) {
-                if (directory.toFile().mkdirs()) { // We use IO instead of NIO so that we block the thread until it's created
+                if (directory.toFile().mkdirs()) { // We use IO instead of NIO so that we block the thread until it's
+                                                   // created
                     onEmpty.run();
                     return true;
                 }
@@ -210,6 +225,7 @@ public final class FileUtils {
                 onNotEmpty.run();
                 return false;
             }
+
             try (Stream<Path> paths = Files.list(directory)) {
                 List<Path> pathList = paths.toList();
                 if (pathList.isEmpty()) {
@@ -241,7 +257,7 @@ public final class FileUtils {
      * Checks if a directory is empty, including its subdirectories.
      *
      * @param directory the directory to check
-     * @param onEmpty   action to perform if the directory is empty
+     * @param onEmpty action to perform if the directory is empty
      * @return true if the directory is empty, false otherwise
      */
     public static boolean isDirectoryEmpty(Path directory, Runnable onEmpty) {
@@ -274,6 +290,8 @@ public final class FileUtils {
         if (extension == null)
             return new FontIcon(FontAwesomeRegular.FILE);
 
+        extension = extension.toLowerCase(Locale.ROOT);
+
         return switch (extension) {
             case "png", "jpg", "jpeg", "gif", "bmp", "webp" -> new FontIcon(FontAwesomeRegular.FILE_IMAGE);
             case "mp4", "webm", "avi", "mov", "flv", "wmv", "mkv" -> new FontIcon(FontAwesomeRegular.FILE_VIDEO);
@@ -285,7 +303,7 @@ public final class FileUtils {
             case "doc", "docx", "odt", "rtf", "txt", "md" -> new FontIcon(FontAwesomeRegular.FILE_WORD);
             case "ppt", "pptx", "odp" -> new FontIcon(FontAwesomeRegular.FILE_POWERPOINT);
             case "html", "htm", "css", "js", "ts", "java", "py", "c", "cpp", "h", "hpp", "cs", "php", "rb", "go", "rs",
-                 "kt", "swift", "dart", "groovy", "gradle", "kts", "sh", "bat", "cmd", "ps1" ->
+                "kt", "swift", "dart", "groovy", "gradle", "kts", "sh", "bat", "cmd", "ps1" ->
                 new FontIcon(FontAwesomeRegular.FILE_CODE);
             default -> new FontIcon(FontAwesomeRegular.FILE_ALT);
         };
@@ -301,17 +319,28 @@ public final class FileUtils {
     public static boolean isBinaryFile(Path path) throws RuntimeException {
         try (var stream = Files.newInputStream(path)) {
             byte[] buffer = new byte[1024];
-            int read = stream.read(buffer);
-            for (int i = 0; i < read; i++) {
-                if (buffer[i] == 0) {
-                    return true;
-                }
-            }
-
-            return false;
+            return isBinaryContent(buffer, stream.read(buffer));
         } catch (IOException exception) {
             throw new RuntimeException("Failed to check if file is binary", exception);
         }
+    }
+
+    /**
+     * Checks whether file content is binary using the same rule as {@link #isBinaryFile(Path)}: a NUL byte within
+     * its first 1024 bytes.
+     *
+     * @param content file content
+     * @param length number of valid bytes at the start of {@code content}; negative for none
+     * @return true if the content is binary, false otherwise
+     */
+    public static boolean isBinaryContent(byte[] content, int length) {
+        int limit = Math.min(Math.min(length, content.length), 1024);
+        for (int i = 0; i < limit; i++) {
+            if (content[i] == 0)
+                return true;
+        }
+
+        return false;
     }
 
     /**
@@ -345,13 +374,8 @@ public final class FileUtils {
      * @throws RuntimeException if an error occurs while opening the file or directory
      */
     public static void openInDefaultApplication(Path path) throws RuntimeException {
-        if (Desktop.isDesktopSupported()) {
-            try {
-                Desktop.getDesktop().open(path.toFile());
-            } catch (IOException exception) {
-                throw new RuntimeException("Failed to open in default application", exception);
-            }
-        }
+        Objects.requireNonNull(path, "Path cannot be null");
+        Railroad.getHostServicess().showDocument(path.toAbsolutePath().normalize().toUri().toString());
     }
 
     /**
@@ -389,13 +413,25 @@ public final class FileUtils {
         if (size <= 0)
             return "0 B";
 
-
         int unit = 1024;
+        if (size < unit)
+            return size + " B";
+
         int exp = (int) (Math.log(size) / Math.log(unit));
-        char pre = "KMGTPE".charAt(exp - 1);
+        String prefixes = "KMGTPE";
+        exp = Math.min(exp, prefixes.length());
+        char pre = prefixes.charAt(exp - 1);
         return String.format("%.1f %sB", size / Math.pow(unit, exp), pre);
     }
 
+    /**
+     * Copies the contents of a directory to another directory.
+     *
+     * @param src the source directory
+     * @param dst the destination directory
+     * @param options options specifying how the copy should be done
+     * @throws RuntimeException if an error occurs during copying
+     */
     public static void copyDirectoryContents(Path src, Path dst, CopyOption... options) {
         try (Stream<Path> files = Files.walk(src)) {
             files.forEach(source -> {
@@ -444,5 +480,28 @@ public final class FileUtils {
             return null;
 
         return path.toAbsolutePath().normalize();
+    }
+
+    /**
+     * Opens a terminal in the specified path.
+     *
+     * @param path the path to open the terminal in
+     */
+    public static void openInTerminal(Path path) {
+        Services.UI_MANAGER.lookup(UIIds.IDE.IDE_BOTTOM_DOCK).ifPresent(pane -> {
+            Terminal terminal = TerminalFactory.create(Files.isDirectory(path) ? path : path.getParent());
+            if (!Files.isDirectory(path)) {
+                terminal.onTerminalFxReady(() -> terminal.command(path.getFileName().toString()));
+            }
+
+            Tab terminalTab = pane.addTab("Terminal (" +
+                pane.getTabs()
+                    .stream()
+                    .filter(tab -> tab.getContent() instanceof Terminal)
+                    .count()
+                + ")", terminal);
+
+            pane.getSelectionModel().select(terminalTab);
+        });
     }
 }

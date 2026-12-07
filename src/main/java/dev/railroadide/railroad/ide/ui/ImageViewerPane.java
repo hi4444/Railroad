@@ -22,6 +22,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
 
+/**
+ * Displays an image document with controls for inspecting its contents.
+ */
 public class ImageViewerPane extends BorderPane {
     private static final double ZOOM_BUTTON_FACTOR = 1.2;
     private static final double ZOOM_SCROLL_FACTOR = 1.1;
@@ -54,6 +57,11 @@ public class ImageViewerPane extends BorderPane {
     private StackPane canvasContainer;
     private StackPane infoPaneContainer;
 
+    /**
+     * Loads an image file and creates its viewing controls.
+     *
+     * @param imagePath image file to load, or null to create an empty viewer
+     */
     public ImageViewerPane(Path imagePath) {
         super();
         initComponents();
@@ -71,6 +79,11 @@ public class ImageViewerPane extends BorderPane {
         }
     }
 
+    /**
+     * Returns the path of the displayed image.
+     *
+     * @return image file path, or null if no image path was accepted
+     */
     public Path getImagePath() {
         return imagePath;
     }
@@ -93,7 +106,8 @@ public class ImageViewerPane extends BorderPane {
         colorDepthText = new Text("Color Depth: ");
         colorSpaceText = new Text("Color Space: ");
         numberOfColorsText = new Text("Number of Colors: ");
-        infoPane.getChildren().addAll(dimensionsText, fileNameText, fileSizeText, typeText, colorDepthText, colorSpaceText, numberOfColorsText);
+        infoPane.getChildren().addAll(dimensionsText, fileNameText, fileSizeText, typeText, colorDepthText,
+            colorSpaceText, numberOfColorsText);
 
         infoPaneContainer = new StackPane(infoPane);
         infoPaneContainer.getStyleClass().add("ide-image-viewer-info-pane-container");
@@ -116,6 +130,7 @@ public class ImageViewerPane extends BorderPane {
                     offsetX = centerX - (newCanvasW / 2) / zoomLevel;
                     clampOffsets();
                 }
+
                 redrawCanvas();
             }
         });
@@ -129,6 +144,7 @@ public class ImageViewerPane extends BorderPane {
                     offsetY = centerY - (newCanvasH / 2) / zoomLevel;
                     clampOffsets();
                 }
+
                 redrawCanvas();
             }
         });
@@ -290,12 +306,15 @@ public class ImageViewerPane extends BorderPane {
 
         canvas.setCursor(currentImage == null ? Cursor.DEFAULT : Cursor.OPEN_HAND);
 
-        if (canvasContainer != null) canvasContainer.requestLayout();
+        if (canvasContainer != null) {
+            canvasContainer.requestLayout();
+        }
     }
 
     private void updateInfoPane() {
         if (this.currentImage != null && this.imagePath != null) {
-            dimensionsText.setText(("Dimensions: " + currentImage.getWidth() + " x " + currentImage.getHeight()).replace(".0", ""));
+            dimensionsText.setText(
+                ("Dimensions: " + currentImage.getWidth() + " x " + currentImage.getHeight()).replace(".0", ""));
             fileNameText.setText("File Name: " + imagePath.getFileName());
             fileSizeText.setText("File Size: " + FileUtils.humanReadableByteCount(imagePath));
             typeText.setText("Type: " + FileUtils.getExtension(imagePath).toUpperCase(Locale.ROOT));
@@ -461,6 +480,7 @@ public class ImageViewerPane extends BorderPane {
             destW = scaledImgW;
             destX = (canvasW - destW) / 2;
         }
+
         if (scaledImgH < canvasH) {
             srcY = 0;
             srcH = imgH;
@@ -469,6 +489,7 @@ public class ImageViewerPane extends BorderPane {
         }
 
         // Final clamping/validation of source rectangle
+
         srcX = Math.max(0, srcX);
         srcY = Math.max(0, srcY);
         srcW = Math.min(srcW, imgW - srcX);

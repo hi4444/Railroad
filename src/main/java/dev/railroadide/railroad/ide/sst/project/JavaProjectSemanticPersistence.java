@@ -1,29 +1,32 @@
 package dev.railroadide.railroad.ide.sst.project;
 
+import dev.railroadide.railroad.ide.sst.java.api.JavaSymbolKind;
 import dev.railroadide.railroad.ide.language.index.ProjectLanguageIndexPersistence;
+import dev.railroadide.railroad.ide.sst.request.internal.ActivityCheckpoint;
+import java.util.concurrent.CancellationException;
 import dev.railroadide.railroad.ide.sst.semantic.api.SymbolKind;
+import dev.railroadide.railroad.ide.sst.graph.api.SemanticIndexShard;
+import dev.railroadide.railroad.ide.sst.graph.internal.SemanticGraphCodec;
 import dev.railroadide.railroad.utility.FileUtils;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.*;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
+import java.nio.file.*;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
+import java.util.stream.Collectors;
+import java.util.function.Consumer;
+import dev.railroadide.railroad.ide.sst.semantic.api.SymbolDescriptor;
 
 /**
- * Persists {@link JavaProjectSemanticIndex} entries as a compact binary cache under
- * the project root.
+ * Persists the complete Java project semantic index as one atomic binary snapshot.
  */
 public final class JavaProjectSemanticPersistence implements ProjectLanguageIndexPersistence<JavaProjectSemanticIndex> {
     private static final String CACHE_DIRECTORY = ".railroad/index/semantic";
-    private static final String ENTRIES_DIRECTORY = "files";
-    private static final String MANIFEST_FILE = "project-semantic-index.bin";
-    private static final String MANIFEST_MAGIC = "RSSTIDX1";
-    private static final String ENTRY_MAGIC = "RSSTFIL1";
-    private static final int FORMAT_VERSION = 1;
+    private static final String SNAPSHOT_FILE = "project-semantic-index.bin";
+    private static final String SNAPSHOT_MAGIC = "RSSTIDX1";
+    private static final int FORMAT_VERSION = 7;
 
     @Override
     public String languageId() {
@@ -32,213 +35,332 @@ public final class JavaProjectSemanticPersistence implements ProjectLanguageInde
 
     @Override
     public @Nullable JavaProjectSemanticIndex loadIfCurrent(Path projectRoot) {
+        return loadIfCurrent(projectRoot, null);
+    }
+
+    @Override
+    public @Nullable JavaProjectSemanticIndex loadIfCurrent(Path projectRoot, @Nullable Collection<Path> indexedFiles) {
+        return loadIfCurrent(projectRoot, indexedFiles, ActivityCheckpoint::checkInterrupted);
+    }
+
+    @Override
+    public @Nullable JavaProjectSemanticIndex loadIfCurrent(
+        Path projectRoot,
+        @Nullable Collection<Path> indexedFiles,
+        Runnable activityCheck
+    ) {
+        activityCheck.run();
         Path normalizedRoot = normalizeRoot(projectRoot);
-        Path manifestPath = manifestPath(normalizedRoot);
-        if (Files.notExists(manifestPath))
+        Path snapshot = snapshotPath(normalizedRoot);
+        if (Files.notExists(snapshot))
             return null;
 
-        try (DataInputStream input = new DataInputStream(new BufferedInputStream(Files.newInputStream(manifestPath)))) {
-            verifyHeader(input, MANIFEST_MAGIC);
+        try (DataInputStream input = new DataInputStream(new BufferedInputStream(Files.newInputStream(snapshot)))) {
+            verifyHeader(input);
             int fileCount = input.readInt();
+            List<ManifestEntry> entries = readManifestEntries(input, fileCount, activityCheck);
+            if (!matchesIndexedFiles(normalizedRoot, entries, indexedFiles, activityCheck))
+                return null;
+
+            for (ManifestEntry entry : entries) {
+                activityCheck.run();
+                Path sourcePath = normalizedRoot.resolve(entry.relativePath()).normalize();
+                if (Files.notExists(sourcePath)
+                    || Files.getLastModifiedTime(sourcePath).toMillis() != entry.lastModified()
+                    || !entry.contentHash().equals(contentHash(sourcePath, activityCheck)))
+                    return null;
+            }
 
             JavaProjectSemanticIndex.Builder builder = JavaProjectSemanticIndex.builder();
             for (int index = 0; index < fileCount; index++) {
-                Path sourcePath = normalizedRoot.resolve(input.readUTF()).normalize();
-                long expectedLastModified = input.readLong();
-                String expectedContentHash = input.readUTF();
-                String entryFileName = input.readUTF();
-
-                if (Files.notExists(sourcePath))
-                    return null;
-
-                if (Files.getLastModifiedTime(sourcePath).toMillis() != expectedLastModified)
-                    return null;
-
-                if (!expectedContentHash.equals(contentHash(sourcePath)))
-                    return null;
-
-                Path entryPath = entriesDirectory(normalizedRoot).resolve(entryFileName);
-                if (Files.notExists(entryPath))
-                    return null;
-
-                builder.putFile(readEntry(entryPath, normalizedRoot));
+                activityCheck.run();
+                builder.putFile(readFileIndex(input, normalizedRoot, entries.get(index).contentHash(), activityCheck));
             }
 
-            return builder.build();
-        } catch (IOException exception) {
+            JavaProjectSemanticIndex result = builder.build();
+            activityCheck.run();
+            return result;
+        } catch (CancellationException exception) {
+            throw exception;
+        } catch (IOException | RuntimeException exception) {
             return null;
         }
     }
 
     @Override
     public void save(Path projectRoot, JavaProjectSemanticIndex index) {
-        Path normalizedRoot = normalizeRoot(projectRoot);
-        try {
-            Files.createDirectories(entriesDirectory(normalizedRoot));
+        save(projectRoot, index, Runnable::run);
+    }
 
-            List<ManifestEntry> manifestEntries = new ArrayList<>();
-            List<JavaProjectSemanticIndex.SourceFileIndex> files = index.files().values().stream()
-                .sorted(Comparator.comparing(file -> file.path().toString()))
-                .toList();
+    @Override
+    public void save(Path projectRoot, JavaProjectSemanticIndex index, Consumer<Runnable> commit) {
+        save(projectRoot, index, commit, ActivityCheckpoint::checkInterrupted);
+    }
 
-            for (JavaProjectSemanticIndex.SourceFileIndex file : files) {
-                if (Files.notExists(file.path()))
-                    continue;
+    @Override
+    public void save(
+        Path projectRoot,
+        JavaProjectSemanticIndex index,
+        Consumer<Runnable> commit,
+        Runnable activityCheck
+    ) {
+        writeSnapshot(normalizeRoot(projectRoot), index, commit, activityCheck);
+    }
 
-                String relativePath = normalizedRoot.relativize(file.path()).toString();
-                long lastModified = Files.getLastModifiedTime(file.path()).toMillis();
-                String contentHash = contentHash(file.path());
-                String entryFileName = entryFileName(relativePath);
+    @Override
+    public void updateFile(Path projectRoot, JavaProjectSemanticIndex index, Path file) {
+        save(projectRoot, index);
+    }
 
-                writeEntry(entriesDirectory(normalizedRoot).resolve(entryFileName), normalizedRoot, file);
-                manifestEntries.add(new ManifestEntry(relativePath, lastModified, contentHash, entryFileName));
-            }
-
-            writeManifest(manifestPath(normalizedRoot), manifestEntries);
-        } catch (IOException exception) {
-            throw new UncheckedIOException("Failed to persist semantic index cache for " + normalizedRoot, exception);
-        }
+    @Override
+    public void removeFile(Path projectRoot, JavaProjectSemanticIndex index, Path file) {
+        save(projectRoot, index);
     }
 
     @Override
     public void delete(Path projectRoot) {
-        Path normalizedRoot = normalizeRoot(projectRoot);
-        FileUtils.deleteFolder(cacheDirectory(normalizedRoot));
+        FileUtils.deleteFolder(cacheDirectory(normalizeRoot(projectRoot)));
     }
 
-    private static JavaProjectSemanticIndex.SourceFileIndex readEntry(Path entryPath, Path projectRoot) throws IOException {
-        try (DataInputStream input = new DataInputStream(new BufferedInputStream(Files.newInputStream(entryPath)))) {
-            verifyHeader(input, ENTRY_MAGIC);
-            Path sourcePath = projectRoot.resolve(input.readUTF()).normalize();
-            String packageName = readNullableString(input);
-
-            int importCount = input.readInt();
-            List<JavaProjectSemanticIndex.ImportDescriptor> imports = new ArrayList<>(importCount);
-            for (int index = 0; index < importCount; index++) {
-                imports.add(new JavaProjectSemanticIndex.ImportDescriptor(
-                    input.readUTF(),
-                    input.readBoolean(),
-                    input.readBoolean()
-                ));
+    @Override
+    public void delete(Path projectRoot, Consumer<Runnable> commit) {
+        Path snapshot = snapshotPath(normalizeRoot(projectRoot));
+        commit.accept(() -> {
+            try {
+                Files.deleteIfExists(snapshot);
+            } catch (IOException exception) {
+                throw new UncheckedIOException(exception);
             }
-
-            int symbolCount = input.readInt();
-            List<JavaProjectSemanticIndex.SymbolDescriptor> symbols = new ArrayList<>(symbolCount);
-            for (int index = 0; index < symbolCount; index++) {
-                symbols.add(new JavaProjectSemanticIndex.SymbolDescriptor(
-                    SymbolKind.valueOf(input.readUTF()),
-                    input.readUTF(),
-                    readNullableString(input),
-                    readNullableString(input),
-                    readNullableString(input),
-                    sourcePath,
-                    input.readBoolean(),
-                    input.readBoolean()
-                ));
-            }
-
-            return new JavaProjectSemanticIndex.SourceFileIndex(sourcePath, packageName, imports, symbols);
-        }
+        });
     }
 
-    private static void writeEntry(Path entryPath, Path projectRoot, JavaProjectSemanticIndex.SourceFileIndex file) throws IOException {
-        Files.createDirectories(entryPath.getParent());
-        Path tempFile = Files.createTempFile(entryPath.getParent(), "semantic-entry", ".tmp");
+    private static void writeSnapshot(
+        Path projectRoot,
+        JavaProjectSemanticIndex index,
+        Consumer<Runnable> commit,
+        Runnable activityCheck
+    ) {
+        activityCheck.run();
+        if (index.files().values().stream()
+            .peek(_ -> activityCheck.run())
+            .anyMatch(file -> file.sourceHash() == null || !Files.isRegularFile(file.path())))
+            return;
+
+        Path snapshot = snapshotPath(projectRoot);
         try {
-            try (DataOutputStream output = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(tempFile)))) {
-                writeHeader(output, ENTRY_MAGIC);
-                output.writeUTF(projectRoot.relativize(file.path()).toString());
-                writeNullableString(output, file.packageName());
+            Files.createDirectories(snapshot.getParent());
+            List<PersistedFile> files = new ArrayList<>();
+            index.files().values().stream()
+                .sorted(Comparator.comparing(file -> file.path().toString()))
+                .forEach(file -> {
+                    activityCheck.run();
+                    files.add(persistedFile(projectRoot, file));
+                });
 
-                output.writeInt(file.imports().size());
-                for (JavaProjectSemanticIndex.ImportDescriptor importDescriptor : file.imports()) {
-                    output.writeUTF(importDescriptor.qualifiedName());
-                    output.writeBoolean(importDescriptor.isStatic());
-                    output.writeBoolean(importDescriptor.isWildcard());
+            Path tempFile = Files.createTempFile(snapshot.getParent(), "semantic-index", ".tmp");
+            try {
+                try (DataOutputStream output = new DataOutputStream(
+                    new BufferedOutputStream(Files.newOutputStream(tempFile)))) {
+                    writeHeader(output);
+                    output.writeInt(files.size());
+                    for (PersistedFile file : files) {
+                        activityCheck.run();
+                        writeManifestEntry(output, file.manifestEntry());
+                    }
+
+                    for (PersistedFile file : files) {
+                        activityCheck.run();
+                        writeFileIndex(output, projectRoot, file.fileIndex(), activityCheck);
+                    }
                 }
 
-                output.writeInt(file.declaredSymbols().size());
-                for (JavaProjectSemanticIndex.SymbolDescriptor symbol : file.declaredSymbols()) {
-                    output.writeUTF(symbol.kind().name());
-                    output.writeUTF(symbol.simpleName());
-                    writeNullableString(output, symbol.qualifiedName());
-                    writeNullableString(output, symbol.ownerQualifiedName());
-                    writeNullableString(output, symbol.signature());
-                    output.writeBoolean(symbol.isStatic());
-                    output.writeBoolean(symbol.isTopLevel());
-                }
+                activityCheck.run();
+                commit.accept(() -> {
+                    try {
+                        moveIntoPlace(tempFile, snapshot);
+                    } catch (IOException exception) {
+                        throw new UncheckedIOException(exception);
+                    }
+                });
+            } finally {
+                Files.deleteIfExists(tempFile);
             }
 
-            Files.move(tempFile, entryPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } finally {
-            Files.deleteIfExists(tempFile);
+            Path legacyEntries = cacheDirectory(projectRoot).resolve("files");
+            if (Files.exists(legacyEntries)) {
+                FileUtils.deleteFolder(legacyEntries);
+            }
+        } catch (IOException exception) {
+            throw new UncheckedIOException("Failed to persist semantic index cache for " + projectRoot, exception);
         }
     }
 
-    private static void writeManifest(Path manifestPath, List<ManifestEntry> entries) throws IOException {
-        Files.createDirectories(manifestPath.getParent());
-        Path tempFile = Files.createTempFile(manifestPath.getParent(), "semantic-manifest", ".tmp");
+    private static PersistedFile persistedFile(
+        Path projectRoot,
+        JavaProjectSemanticIndex.SourceFileIndex file
+    ) {
         try {
-            try (DataOutputStream output = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(tempFile)))) {
-                writeHeader(output, MANIFEST_MAGIC);
-                output.writeInt(entries.size());
-                for (ManifestEntry entry : entries) {
-                    output.writeUTF(entry.relativePath());
-                    output.writeLong(entry.lastModified());
-                    output.writeUTF(entry.contentHash());
-                    output.writeUTF(entry.entryFileName());
-                }
-            }
-
-            Files.move(tempFile, manifestPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } finally {
-            Files.deleteIfExists(tempFile);
+            String relativePath = projectRoot.relativize(file.path()).toString();
+            long lastModified = Files.getLastModifiedTime(file.path()).toMillis();
+            return new PersistedFile(new ManifestEntry(relativePath, lastModified, file.sourceHash()), file);
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
         }
     }
 
-    private static void writeHeader(DataOutputStream output, String magic) throws IOException {
-        output.writeUTF(magic);
+    private static List<ManifestEntry> readManifestEntries(DataInputStream input, int fileCount, Runnable activityCheck)
+        throws IOException {
+        if (fileCount < 0)
+            throw new IOException("Negative semantic index file count");
+
+        List<ManifestEntry> entries = new ArrayList<>(fileCount);
+        for (int index = 0; index < fileCount; index++) {
+            activityCheck.run();
+            entries.add(new ManifestEntry(input.readUTF(), input.readLong(), input.readUTF()));
+        }
+
+        return entries;
+    }
+
+    private static boolean matchesIndexedFiles(
+        Path projectRoot,
+        List<ManifestEntry> entries,
+        @Nullable Collection<Path> indexedFiles,
+        Runnable activityCheck
+    ) {
+        if (indexedFiles == null)
+            return true;
+
+        Set<Path> expected = indexedFiles.stream().peek(_ -> activityCheck.run())
+            .filter(Objects::nonNull)
+            .map(FileUtils::normalizePath)
+            .collect(Collectors.toUnmodifiableSet());
+        Set<Path> persisted = entries.stream().peek(_ -> activityCheck.run())
+            .map(entry -> projectRoot.resolve(entry.relativePath()).normalize())
+            .collect(Collectors.toUnmodifiableSet());
+        return expected.equals(persisted);
+    }
+
+    private static JavaProjectSemanticIndex.SourceFileIndex readFileIndex(
+        DataInputStream input,
+        Path projectRoot,
+        String sourceHash,
+        Runnable activityCheck
+    ) throws IOException {
+        Path sourcePath = projectRoot.resolve(input.readUTF()).normalize();
+        String packageName = readNullableString(input);
+        int importCount = input.readInt();
+        List<JavaProjectSemanticIndex.ImportDescriptor> imports = new ArrayList<>(importCount);
+        for (int index = 0; index < importCount; index++) {
+            activityCheck.run();
+            imports.add(new JavaProjectSemanticIndex.ImportDescriptor(
+                input.readUTF(), input.readBoolean(), input.readBoolean()));
+        }
+
+        int symbolCount = input.readInt();
+        List<JavaProjectSemanticIndex.SymbolDescriptor> symbols = new ArrayList<>(symbolCount);
+        for (int index = 0; index < symbolCount; index++) {
+            activityCheck.run();
+            symbols.add(new JavaProjectSemanticIndex.SymbolDescriptor(
+                JavaSymbolKind.fromId(input.readUTF()),
+                input.readUTF(),
+                readNullableString(input),
+                readNullableString(input),
+                readNullableString(input),
+                sourcePath,
+                input.readBoolean(),
+                input.readBoolean(),
+                SemanticGraphCodec.read(input, SymbolDescriptor.class)));
+        }
+
+        var shard = SemanticGraphCodec.read(input, SemanticIndexShard.class);
+        return new JavaProjectSemanticIndex.SourceFileIndex(sourcePath, packageName, imports, symbols, sourceHash,
+            shard);
+    }
+
+    private static void writeFileIndex(
+        DataOutputStream output,
+        Path projectRoot,
+        JavaProjectSemanticIndex.SourceFileIndex file,
+        Runnable activityCheck
+    ) throws IOException {
+        output.writeUTF(projectRoot.relativize(file.path()).toString());
+        writeNullableString(output, file.packageName());
+        output.writeInt(file.imports().size());
+        for (JavaProjectSemanticIndex.ImportDescriptor descriptor : file.imports()) {
+            activityCheck.run();
+            output.writeUTF(descriptor.qualifiedName());
+            output.writeBoolean(descriptor.isStatic());
+            output.writeBoolean(descriptor.isWildcard());
+        }
+
+        output.writeInt(file.declaredSymbols().size());
+        for (JavaProjectSemanticIndex.SymbolDescriptor symbol : file.declaredSymbols()) {
+            activityCheck.run();
+            output.writeUTF(symbol.kind().id());
+            output.writeUTF(symbol.simpleName());
+            writeNullableString(output, symbol.qualifiedName());
+            writeNullableString(output, symbol.ownerQualifiedName());
+            writeNullableString(output, symbol.signature());
+            output.writeBoolean(symbol.isStatic());
+            output.writeBoolean(symbol.isTopLevel());
+            SemanticGraphCodec.write(output, symbol.descriptor());
+        }
+
+        SemanticGraphCodec.write(output, file.semanticShard());
+    }
+
+    private static void writeManifestEntry(DataOutputStream output, ManifestEntry entry) throws IOException {
+        output.writeUTF(entry.relativePath());
+        output.writeLong(entry.lastModified());
+        output.writeUTF(entry.contentHash());
+    }
+
+    private static void moveIntoPlace(Path tempFile, Path target) throws IOException {
+        try {
+            Files.move(tempFile, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException | AccessDeniedException exception) {
+            Files.move(tempFile, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static void writeHeader(DataOutputStream output) throws IOException {
+        output.writeUTF(SNAPSHOT_MAGIC);
         output.writeInt(FORMAT_VERSION);
     }
 
-    private static void verifyHeader(DataInputStream input, String expectedMagic) throws IOException {
-        String actualMagic = input.readUTF();
+    private static void verifyHeader(DataInputStream input) throws IOException {
+        String magic = input.readUTF();
         int version = input.readInt();
-        if (!expectedMagic.equals(actualMagic)) {
-            throw new IOException("Unexpected semantic index magic: " + actualMagic);
-        }
-        if (version != FORMAT_VERSION) {
-            throw new IOException("Unsupported semantic index version: " + version);
-        }
+        if (!SNAPSHOT_MAGIC.equals(magic) || version != FORMAT_VERSION)
+            throw new IOException("Unsupported semantic index snapshot");
     }
 
     private static void writeNullableString(DataOutputStream output, @Nullable String value) throws IOException {
         output.writeBoolean(value != null);
-        if (value != null)
+        if (value != null) {
             output.writeUTF(value);
+        }
     }
 
     private static @Nullable String readNullableString(DataInputStream input) throws IOException {
         return input.readBoolean() ? input.readUTF() : null;
     }
 
-    private static String contentHash(Path sourceFile) throws IOException {
+    private static String contentHash(Path sourceFile, Runnable activityCheck) throws IOException {
         try {
-            byte[] content = Files.readAllBytes(sourceFile);
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(content));
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 not available", exception);
-        }
-    }
+            try (InputStream input = Files.newInputStream(sourceFile)) {
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    activityCheck.run();
+                    digest.update(buffer, 0, count);
+                }
+            }
 
-    private static String entryFileName(String relativePath) {
-        return HexFormat.of().formatHex(digest(relativePath)) + ".bin";
-    }
-
-    private static byte[] digest(String value) {
-        try {
-            return MessageDigest.getInstance("SHA-256").digest(value.getBytes());
+            activityCheck.run();
+            return HexFormat.of().formatHex(digest.digest());
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 not available", exception);
         }
@@ -252,19 +374,16 @@ public final class JavaProjectSemanticPersistence implements ProjectLanguageInde
         return projectRoot.resolve(CACHE_DIRECTORY);
     }
 
-    private static Path entriesDirectory(Path projectRoot) {
-        return cacheDirectory(projectRoot).resolve(ENTRIES_DIRECTORY);
+    private static Path snapshotPath(Path projectRoot) {
+        return cacheDirectory(projectRoot).resolve(SNAPSHOT_FILE);
     }
 
-    private static Path manifestPath(Path projectRoot) {
-        return cacheDirectory(projectRoot).resolve(MANIFEST_FILE);
+    private record ManifestEntry(String relativePath, long lastModified, String contentHash) {
     }
 
-    private record ManifestEntry(
-        String relativePath,
-        long lastModified,
-        String contentHash,
-        String entryFileName
+    private record PersistedFile(
+        ManifestEntry manifestEntry,
+        JavaProjectSemanticIndex.SourceFileIndex fileIndex
     ) {
     }
 }

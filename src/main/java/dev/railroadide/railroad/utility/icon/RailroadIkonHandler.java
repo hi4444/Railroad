@@ -10,6 +10,9 @@ import org.kordamp.jipsy.annotations.ServiceProviderFor;
 import java.io.InputStream;
 import java.net.URL;
 
+/**
+ * Resolves {@code rr-} descriptions and loads the Railroad application-icon font for Ikonli.
+ */
 @ServiceProviderFor(IkonHandler.class)
 public class RailroadIkonHandler extends AbstractIkonHandler {
     private static final String FONT_RESOURCE = "fonts/RailroadIcons.ttf";
@@ -32,8 +35,9 @@ public class RailroadIkonHandler extends AbstractIkonHandler {
     @Override
     public InputStream getFontResourceAsStream() {
         InputStream in = AppResources.getResourceAsStream(FONT_RESOURCE);
-        if (in == null)
+        if (in == null) {
             Railroad.LOGGER.error("RailroadIcons: FONT NOT FOUND at {}", FONT_RESOURCE);
+        }
 
         return in;
     }

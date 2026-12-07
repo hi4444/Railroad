@@ -10,6 +10,13 @@ import dev.railroadide.railroad.project.onboarding.keys.MinecraftProjectKeys;
 
 import java.nio.file.Path;
 
+/**
+ * Copies template sources into package directories derived from the group ID and mod ID.
+ * Removes the client source tree when split sources are disabled and cleans up empty template directories.
+ * Java package declarations are updated separately by {@link RenameClassesStep}.
+ *
+ * @param files service used to create, copy, and clean up source directories
+ */
 public record RenamePackagesStep(FilesService files) implements CreationStep {
     @Override
     public String id() {
@@ -24,7 +31,8 @@ public record RenamePackagesStep(FilesService files) implements CreationStep {
     @Override
     public void run(ProjectContext ctx, ProgressReporter reporter) throws Exception {
         Path projectDir = ctx.projectDir();
-        boolean splitSources = ctx.data().contains(FabricProjectKeys.SPLIT_SOURCES) && ctx.data().getAsBoolean(FabricProjectKeys.SPLIT_SOURCES);
+        boolean splitSources = ctx.data().contains(FabricProjectKeys.SPLIT_SOURCES)
+            && ctx.data().getAsBoolean(FabricProjectKeys.SPLIT_SOURCES);
 
         if (!splitSources) {
             reporter.info("Removing client source directory as split sources is disabled.");

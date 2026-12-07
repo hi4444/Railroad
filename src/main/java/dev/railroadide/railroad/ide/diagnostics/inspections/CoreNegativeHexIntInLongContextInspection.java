@@ -1,5 +1,6 @@
 package dev.railroadide.railroad.ide.diagnostics.inspections;
 
+import dev.railroadide.railroad.ide.sst.java.api.JavaTypes;
 import dev.railroadide.railroad.ide.diagnostics.RegisteredInspection;
 import dev.railroadide.railroad.ide.diagnostics.rules.java.JavaSemanticRules;
 import dev.railroadide.railroad.ide.sst.impl.java.JavaSyntaxKinds;
@@ -18,8 +19,14 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
+/**
+ * Provides built-in Java inspections for {@link JavaSemanticRules#NEGATIVE_HEX_INT_IN_LONG_CONTEXT}.
+ */
 @RegisteredInspection
 public class CoreNegativeHexIntInLongContextInspection implements JavaInspectionRuleProvider {
+    /**
+     * Stable identifier used to register this inspection provider.
+     */
     public static final String ID = "railroad:core-negative-hex-int-in-long-context";
 
     @Override
@@ -35,12 +42,13 @@ public class CoreNegativeHexIntInLongContextInspection implements JavaInspection
                 JavaSemanticRules.NEGATIVE_HEX_INT_IN_LONG_CONTEXT.defaultSeverity(),
                 JavaSemanticRules.NEGATIVE_HEX_INT_IN_LONG_CONTEXT.messageTemplate(),
                 Set.of("core", "bug"),
-                CoreNegativeHexIntInLongContextInspection::reportNegativeHexIntInLongContext
-            )
-        );
+                CoreNegativeHexIntInLongContextInspection::reportNegativeHexIntInLongContext));
     }
 
-    private static void reportNegativeHexIntInLongContext(JavaRuleContext context, JavaInspectionRuleReporter reporter) {
+    private static void reportNegativeHexIntInLongContext(
+        JavaRuleContext context,
+        JavaInspectionRuleReporter reporter
+    ) {
         for (SyntaxNode literalExprNode : context.nodesOfKinds(JavaSyntaxKinds.LITERAL_EXPRESSION.id())) {
             if (!isHexIntegerLiteral(literalExprNode))
                 continue;
@@ -65,7 +73,7 @@ public class CoreNegativeHexIntInLongContextInspection implements JavaInspection
             long value;
             try {
                 value = Long.parseUnsignedLong(digits, 16);
-            } catch (NumberFormatException ignored) {
+            } catch (NumberFormatException _) {
                 continue;
             }
 
@@ -126,9 +134,8 @@ public class CoreNegativeHexIntInLongContextInspection implements JavaInspection
                 SyntaxNode invocation = parent.parent().orElse(null);
                 if (invocation != null
                     && Objects.equals(JavaSyntaxKinds.METHOD_INVOCATION_EXPRESSION.id(), invocation.kind().id())
-                    && isLongMethodArgContext(context, current, invocation)) {
+                    && isLongMethodArgContext(context, current, invocation))
                     return true;
-                }
 
                 current = parent;
                 continue;
@@ -288,7 +295,7 @@ public class CoreNegativeHexIntInLongContextInspection implements JavaInspection
         if (type == null)
             return false;
 
-        return type.kind() == Type.Kind.PRIMITIVE && "long".equals(type.displayName().toLowerCase(Locale.ROOT));
+        return type.kind() == JavaTypes.Kind.PRIMITIVE && "long".equals(type.displayName().toLowerCase(Locale.ROOT));
     }
 
     private static boolean isLongTypeText(String text) {
@@ -314,10 +321,10 @@ public class CoreNegativeHexIntInLongContextInspection implements JavaInspection
         if (type == null)
             return false;
 
-        if (type.kind() != Type.Kind.ARRAY)
+        if (type.kind() != JavaTypes.Kind.ARRAY)
             return false;
 
-        Type componentType = ((Type.ArrayType) type).componentType();
+        Type componentType = ((JavaTypes.ArrayType) type).componentType();
         return isLongType(componentType);
     }
 }

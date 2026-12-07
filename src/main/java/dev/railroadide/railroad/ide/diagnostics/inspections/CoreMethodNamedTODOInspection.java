@@ -12,8 +12,14 @@ import dev.railroadide.railroad.plugin.spi.inspection.JavaRuleContext;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * Provides built-in Java inspections for {@link JavaSemanticRules#METHOD_NAMED_TODO}.
+ */
 @RegisteredInspection
 public class CoreMethodNamedTODOInspection implements JavaInspectionRuleProvider {
+    /**
+     * Stable identifier used to register this inspection provider.
+     */
     public static final String ID = "railroad:core-method-named-todo";
 
     private static final List<JavaInspectionRule> RULES = List.of(
@@ -22,9 +28,7 @@ public class CoreMethodNamedTODOInspection implements JavaInspectionRuleProvider
             JavaSemanticRules.METHOD_NAMED_TODO.defaultSeverity(),
             JavaSemanticRules.METHOD_NAMED_TODO.messageTemplate(),
             Set.of("core", "naming"),
-            CoreMethodNamedTODOInspection::reportMethodNamedTODO
-        )
-    );
+            CoreMethodNamedTODOInspection::reportMethodNamedTODO));
 
     @Override
     public String id() {

@@ -51,8 +51,7 @@ public record DiffFile(
             file.newPath,
             true,
             file.headers,
-            file.hunks
-        );
+            file.hunks);
     }
 
     /**
@@ -68,8 +67,7 @@ public record DiffFile(
             file.newPath,
             file.isBinary,
             file.headers,
-            file.hunks
-        );
+            file.hunks);
     }
 
     /**
@@ -85,7 +83,6 @@ public record DiffFile(
             Path.of(newPath).normalize(),
             file.isBinary,
             file.headers,
-            file.hunks
-        );
+            file.hunks);
     }
 }

@@ -8,7 +8,11 @@ import java.util.function.Consumer;
  * Decorates raw git output callbacks with parsed progress events.
  */
 public final class GitProgressListener implements GitOutputListener {
-    public static final GitProgressListener NO_OP = new GitProgressListener(GitOutputListener.NO_OP, $ -> {}, null);
+    /**
+     * Listener that discards raw output and parsed progress events.
+     */
+    public static final GitProgressListener NO_OP = new GitProgressListener(GitOutputListener.NO_OP, _ -> {
+    }, null);
 
     private final GitOutputListener raw;
     private final Consumer<GitProgressEvent> sink;
@@ -74,9 +78,8 @@ public final class GitProgressListener implements GitOutputListener {
                 currentPhase = name;
             }
 
-            // TODO: Replace 'ignored' with '_' in java 25
-            if (event instanceof GitProgressEvent.Percentage(String phase, int ignored)) {
-                currentPhase = phase;
+            if (event instanceof GitProgressEvent.Percentage percentage) {
+                currentPhase = percentage.phase();
             }
 
             if (sink != null) {

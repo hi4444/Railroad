@@ -48,7 +48,7 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     /**
      * Creates a builder to launch a {@code .class} file.
      *
-     * @param jdk           The JDK to use.
+     * @param jdk The JDK to use.
      * @param classFilePath The path to the class file.
      * @return A new builder instance.
      */
@@ -56,13 +56,14 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
         Objects.requireNonNull(classFilePath, "Class file path cannot be null");
         if (!classFilePath.toString().endsWith(".class"))
             throw new IllegalArgumentException("Provided path is not a .class file: " + classFilePath);
+
         return new JavaExecutableCLIBuilder(LaunchType.CLASS_FILE, jdk, classFilePath.toString());
     }
 
     /**
      * Creates a builder to launch an executable {@code .jar} file.
      *
-     * @param jdk         The JDK to use.
+     * @param jdk The JDK to use.
      * @param jarFilePath The path to the JAR file.
      * @return A new builder instance.
      */
@@ -77,7 +78,7 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     /**
      * Creates a builder to launch a module.
      *
-     * @param jdk        The JDK to use.
+     * @param jdk The JDK to use.
      * @param moduleName The name of the module to launch.
      * @return A new builder instance.
      */
@@ -89,7 +90,7 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     /**
      * Creates a builder to launch a single-file {@code .java} source program.
      *
-     * @param jdk            The JDK to use.
+     * @param jdk The JDK to use.
      * @param sourceFilePath The path to the source file.
      * @return A new builder instance.
      */
@@ -155,13 +156,13 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      * Loads a native agent library (e.g., for profiling or debugging). Corresponds to the {@code -agentlib} flag.
      *
      * @param agentLib The name of the agent library.
-     * @param options  Optional arguments for the agent.
+     * @param options Optional arguments for the agent.
      * @return This builder instance.
      */
     public JavaExecutableCLIBuilder agentlib(String agentLib, String... options) {
         Objects.requireNonNull(agentLib, "Agent library cannot be null");
         Objects.requireNonNull(options, "Options array cannot be null");
-        var agentArgument = new StringBuilder("-agentlib:").append(agentLib);
+        StringBuilder agentArgument = new StringBuilder("-agentlib:").append(agentLib);
         if (options.length > 0) {
             agentArgument.append("=");
             agentArgument.append(String.join(",", options));
@@ -175,13 +176,13 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      * Loads a native agent library by its full path. Corresponds to the {@code -agentpath} flag.
      *
      * @param agentPath The path to the agent library.
-     * @param options   Optional arguments for the agent.
+     * @param options Optional arguments for the agent.
      * @return This builder instance.
      */
     public JavaExecutableCLIBuilder agentpath(Path agentPath, String... options) {
         Objects.requireNonNull(agentPath, "Agent path cannot be null");
         Objects.requireNonNull(options, "Options array cannot be null");
-        var agentArgument = new StringBuilder("-agentpath:").append(agentPath);
+        StringBuilder agentArgument = new StringBuilder("-agentpath:").append(agentPath);
         if (options.length > 0) {
             agentArgument.append("=");
             agentArgument.append(String.join(",", options));
@@ -262,7 +263,9 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     @Deprecated(forRemoval = true, since = "Java 25")
     public JavaExecutableCLIBuilder illegalNativeAccess(AccessMode mode) {
         if (jdk.version().major() < 24)
-            throw new UnsupportedOperationException("Setting illegal native access mode is only supported in JDK 24 and above.");
+            throw new UnsupportedOperationException(
+                "Setting illegal native access mode is only supported in JDK 24 and above.");
+
         if (mode == AccessMode.DEBUG)
             throw new UnsupportedOperationException("DEBUG mode is not available for illegal native access.");
 
@@ -380,7 +383,7 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     /**
      * Sets a system property. Corresponds to the {@code -Dkey=value} flag.
      *
-     * @param key   The property key.
+     * @param key The property key.
      * @param value The property value.
      * @return This builder instance.
      */
@@ -406,7 +409,7 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      * Disables assertions for a specific package or class.
      *
      * @param packageOrClassName The name of the package or class.
-     * @param subpackages        If {@code true}, also applies to subpackages.
+     * @param subpackages If {@code true}, also applies to subpackages.
      * @return This builder instance.
      */
     public JavaExecutableCLIBuilder disableAssertions(String packageOrClassName, boolean subpackages) {
@@ -449,7 +452,7 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      * Enables assertions for a specific package or class.
      *
      * @param packageOrClassName The name of the package or class.
-     * @param subpackages        If {@code true}, also applies to subpackages.
+     * @param subpackages If {@code true}, also applies to subpackages.
      * @return This builder instance.
      */
     public JavaExecutableCLIBuilder enableAssertions(String packageOrClassName, boolean subpackages) {
@@ -493,13 +496,13 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      * Loads a Java programming language agent. Corresponds to the {@code -javaagent} flag.
      *
      * @param javaAgentPath The path to the agent JAR file.
-     * @param options       Optional arguments for the agent.
+     * @param options Optional arguments for the agent.
      * @return This builder instance.
      */
     public JavaExecutableCLIBuilder javaagent(String javaAgentPath, String... options) {
         Objects.requireNonNull(javaAgentPath, "Java agent path cannot be null");
         Objects.requireNonNull(options, "Options array cannot be null");
-        var agentArgument = new StringBuilder("-javaagent:").append(javaAgentPath);
+        StringBuilder agentArgument = new StringBuilder("-javaagent:").append(javaAgentPath);
         if (options.length > 0) {
             agentArgument.append("=");
             agentArgument.append(String.join(",", options));
@@ -513,7 +516,7 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      * Loads a Java programming language agent. Corresponds to the {@code -javaagent} flag.
      *
      * @param javaAgentPath The path to the agent JAR file.
-     * @param options       Optional arguments for the agent.
+     * @param options Optional arguments for the agent.
      * @return This builder instance.
      */
     public JavaExecutableCLIBuilder javaagent(Path javaAgentPath, String... options) {
@@ -522,7 +525,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Shows version information and continues execution. Corresponds to the {@code -showversion} or {@code --showversion} flag.
+     * Shows version information and continues execution. Corresponds to the {@code -showversion} or
+     * {@code --showversion} flag.
      *
      * @param errorOutput If {@code true}, prints to standard error.
      * @return This builder instance.
@@ -849,7 +853,7 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     /**
      * Adds a read edge from a source module to target modules. Corresponds to the {@code --add-reads} flag.
      *
-     * @param sourceModule  The source module.
+     * @param sourceModule The source module.
      * @param targetModules The target modules.
      * @return This builder instance.
      */
@@ -872,10 +876,11 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Adds an export of a package from a source module to target modules. Corresponds to the {@code --add-exports} flag.
+     * Adds an export of a package from a source module to target modules. Corresponds to the {@code --add-exports}
+     * flag.
      *
-     * @param sourceModule  The source module.
-     * @param packageName   The package to export.
+     * @param sourceModule The source module.
+     * @param packageName The package to export.
      * @param targetModules The target modules.
      * @return This builder instance.
      */
@@ -892,7 +897,7 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      * Adds an export of a package from a source module to all unnamed modules.
      *
      * @param sourceModule The source module.
-     * @param packageName  The package to export.
+     * @param packageName The package to export.
      * @return This builder instance.
      */
     public JavaExecutableCLIBuilder addExportsAllUnnamed(String sourceModule, String packageName) {
@@ -902,8 +907,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     /**
      * Adds an open of a package from a source module to target modules. Corresponds to the {@code --add-opens} flag.
      *
-     * @param sourceModule  The source module.
-     * @param packageName   The package to open.
+     * @param sourceModule The source module.
+     * @param packageName The package to open.
      * @param targetModules The target modules.
      * @return This builder instance.
      */
@@ -920,7 +925,7 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      * Adds an open of a package from a source module to all unnamed modules.
      *
      * @param sourceModule The source module.
-     * @param packageName  The package to open.
+     * @param packageName The package to open.
      * @return This builder instance.
      */
     public JavaExecutableCLIBuilder addOpensAllUnnamed(String sourceModule, String packageName) {
@@ -962,7 +967,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      */
     public JavaExecutableCLIBuilder sourceVersion(String version) {
         if (launchType != LaunchType.SOURCE_FILE)
-            throw new UnsupportedOperationException("Setting source version is only supported when launching a source file.");
+            throw new UnsupportedOperationException(
+                "Setting source version is only supported when launching a source file.");
 
         Objects.requireNonNull(version, "Source version cannot be null");
         this.arguments.add("--source " + version);
@@ -970,7 +976,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the access mode for {@code sun.misc.Unsafe} memory access. Corresponds to the {@code --sun-misc-unsafe-memory-access} flag.
+     * Sets the access mode for {@code sun.misc.Unsafe} memory access. Corresponds to the
+     * {@code --sun-misc-unsafe-memory-access} flag.
      *
      * @param mode The access mode.
      * @return This builder instance.
@@ -1171,10 +1178,11 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the interval for trimming the native heap on Linux. Corresponds to the {@code -XX:TrimNativeHeapInterval} flag.
+     * Sets the interval for trimming the native heap on Linux. Corresponds to the {@code -XX:TrimNativeHeapInterval}
+     * flag.
      *
      * @param interval The interval duration.
-     * @param unit     The time unit of the interval.
+     * @param unit The time unit of the interval.
      * @return This builder instance.
      * @throws UnsupportedOperationException if not on Linux.
      */
@@ -1299,7 +1307,7 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     /**
      * Specifies paths to both static and dynamic shared archive files.
      *
-     * @param staticArchivePath  The path to the static archive.
+     * @param staticArchivePath The path to the static archive.
      * @param dynamicArchivePath The path to the dynamic archive.
      * @return This builder instance.
      */
@@ -1333,7 +1341,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Specifies the shared class list file for creating a CDS archive. Corresponds to the {@code -XX:SharedClassListFile} flag.
+     * Specifies the shared class list file for creating a CDS archive. Corresponds to the
+     * {@code -XX:SharedClassListFile} flag.
      *
      * @param classListFilePath The path to the class list file.
      * @return This builder instance.
@@ -1345,7 +1354,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Shows detailed code information in exception messages. Corresponds to the {@code -XX:+ShowCodeDetailsInExceptionMessages} flag.
+     * Shows detailed code information in exception messages. Corresponds to the
+     * {@code -XX:+ShowCodeDetailsInExceptionMessages} flag.
      *
      * @return This builder instance.
      */
@@ -1487,7 +1497,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      */
     public JavaExecutableCLIBuilder branchProtectionMode(BranchProtectionMode mode) {
         if (!OperatingSystem.isLinux())
-            throw new UnsupportedOperationException("Branch protection mode is only supported on Linux (AArch64) systems.");
+            throw new UnsupportedOperationException(
+                "Branch protection mode is only supported on Linux (AArch64) systems.");
 
         Objects.requireNonNull(mode, "Branch protection mode cannot be null");
         this.arguments.add("-XX:BranchProtection=" + mode.getMode());
@@ -1495,7 +1506,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the number of cache lines to prefetch on instance allocation. Corresponds to the {@code -XX:AllocateInstancePrefetchLines} flag.
+     * Sets the number of cache lines to prefetch on instance allocation. Corresponds to the
+     * {@code -XX:AllocateInstancePrefetchLines} flag.
      *
      * @param lineCount The number of lines.
      * @return This builder instance.
@@ -1512,7 +1524,7 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      * Sets the prefetch distance for object allocation. Corresponds to the {@code -XX:AllocatePrefetchDistance} flag.
      *
      * @param distance The distance.
-     * @param unit     The unit of distance.
+     * @param unit The unit of distance.
      * @return This builder instance.
      */
     public JavaExecutableCLIBuilder allocatePrefetchDistance(long distance, ByteUnit unit) {
@@ -1539,7 +1551,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the number of cache lines to prefetch ahead of the current allocation pointer. Corresponds to the {@code -XX:AllocatePrefetchLines} flag.
+     * Sets the number of cache lines to prefetch ahead of the current allocation pointer. Corresponds to the
+     * {@code -XX:AllocatePrefetchLines} flag.
      *
      * @param lineCount The number of lines.
      * @return This builder instance.
@@ -1556,7 +1569,7 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      * Sets the prefetch step size. Corresponds to the {@code -XX:AllocatePrefetchStepSize} flag.
      *
      * @param stepSize The step size.
-     * @param unit     The unit of size.
+     * @param unit The unit of size.
      * @return This builder instance.
      */
     public JavaExecutableCLIBuilder allocatePrefetchStepSize(int stepSize, ByteUnit unit) {
@@ -1591,7 +1604,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the number of compiler threads for compilation. Corresponds to the {@code -XX:CompilerThreadsForCompilation} flag.
+     * Sets the number of compiler threads for compilation. Corresponds to the {@code -XX:CompilerThreadsForCompilation}
+     * flag.
      *
      * @param threadCount The number of threads.
      * @return This builder instance.
@@ -1605,7 +1619,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Enables dynamic adjustment of the number of compiler threads. Corresponds to the {@code -XX:+UseDynamicNumberOfCompilerThreads} flag.
+     * Enables dynamic adjustment of the number of compiler threads. Corresponds to the
+     * {@code -XX:+UseDynamicNumberOfCompilerThreads} flag.
      *
      * @return This builder instance.
      */
@@ -1617,7 +1632,7 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     /**
      * Specifies a command to be executed on a method. Corresponds to the {@code -XX:CompileCommand} flag.
      *
-     * @param command     The compile command (e.g., quiet, print, exclude).
+     * @param command The compile command (e.g., quiet, print, exclude).
      * @param methodSpecs The method specifications.
      * @return This builder instance.
      */
@@ -1630,7 +1645,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Specifies a file from which to read JIT compiler commands. Corresponds to the {@code -XX:CompileCommandFile} flag.
+     * Specifies a file from which to read JIT compiler commands. Corresponds to the {@code -XX:CompileCommandFile}
+     * flag.
      *
      * @param commandFilePath The path to the command file.
      * @return This builder instance.
@@ -1642,7 +1658,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Specifies a file from which to read JIT compiler directives. Corresponds to the {@code -XX:CompilerDirectivesFile} flag.
+     * Specifies a file from which to read JIT compiler directives. Corresponds to the
+     * {@code -XX:CompilerDirectivesFile} flag.
      *
      * @param directivesFilePath The path to the directives file.
      * @return This builder instance.
@@ -1747,7 +1764,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Enables logging of compilation activity to a {@code hotspot.log} file. Corresponds to the {@code -XX:+LogCompilation} flag.
+     * Enables logging of compilation activity to a {@code hotspot.log} file. Corresponds to the
+     * {@code -XX:+LogCompilation} flag.
      *
      * @return This builder instance.
      */
@@ -1757,7 +1775,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the maximum bytecode size of a frequently executed method to be inlined. Corresponds to the {@code -XX:FreqInlineSize} flag.
+     * Sets the maximum bytecode size of a frequently executed method to be inlined. Corresponds to the
+     * {@code -XX:FreqInlineSize} flag.
      *
      * @param size The size.
      * @param unit The unit of size.
@@ -1791,7 +1810,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the maximum bytecode size for a C1-compiled method to be inlined. Corresponds to the {@code -XX:C1MaxInlineSize} flag.
+     * Sets the maximum bytecode size for a C1-compiled method to be inlined. Corresponds to the
+     * {@code -XX:C1MaxInlineSize} flag.
      *
      * @param size The size.
      * @param unit The unit of size.
@@ -1808,7 +1828,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the maximum bytecode size of a trivial method to be inlined. Corresponds to the {@code -XX:MaxTrivialSize} flag.
+     * Sets the maximum bytecode size of a trivial method to be inlined. Corresponds to the {@code -XX:MaxTrivialSize}
+     * flag.
      *
      * @param size The size.
      * @param unit The unit of size.
@@ -1825,7 +1846,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the maximum bytecode size for a trivial C1-compiled method to be inlined. Corresponds to the {@code -XX:C1MaxTrivialSize} flag.
+     * Sets the maximum bytecode size for a trivial C1-compiled method to be inlined. Corresponds to the
+     * {@code -XX:C1MaxTrivialSize} flag.
      *
      * @param size The size.
      * @param unit The unit of size.
@@ -1884,7 +1906,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Enables or disables the optimization of string concatenation. Corresponds to the {@code -XX:+/-OptimizeStringConcat} flag.
+     * Enables or disables the optimization of string concatenation. Corresponds to the
+     * {@code -XX:+/-OptimizeStringConcat} flag.
      *
      * @param enable {@code true} to enable, {@code false} to disable.
      * @return This builder instance.
@@ -1969,7 +1992,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the percentage of heap occupancy at which to start aggressive sweeping. Corresponds to the {@code -XX:AggressiveHeapSweepingAt} flag.
+     * Sets the percentage of heap occupancy at which to start aggressive sweeping. Corresponds to the
+     * {@code -XX:AggressiveHeapSweepingAt} flag.
      *
      * @param percentage The percentage (0-100).
      * @return This builder instance.
@@ -2182,7 +2206,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Enables or disables the {@code multiplyToLen} intrinsic. Corresponds to the {@code -XX:+/-UseMultiplyToLenIntrinsic} flag.
+     * Enables or disables the {@code multiplyToLen} intrinsic. Corresponds to the
+     * {@code -XX:+/-UseMultiplyToLenIntrinsic} flag.
      *
      * @param enable {@code true} to enable, {@code false} to disable.
      * @return This builder instance.
@@ -2193,7 +2218,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Enables or disables the {@code squareToLen} intrinsic. Corresponds to the {@code -XX:+/-UseSquareToLenIntrinsic} flag.
+     * Enables or disables the {@code squareToLen} intrinsic. Corresponds to the {@code -XX:+/-UseSquareToLenIntrinsic}
+     * flag.
      *
      * @param enable {@code true} to enable, {@code false} to disable.
      * @return This builder instance.
@@ -2215,7 +2241,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Enables or disables the Montgomery multiply intrinsic. Corresponds to the {@code -XX:+/-UseMontgomeryMultiplyIntrinsic} flag.
+     * Enables or disables the Montgomery multiply intrinsic. Corresponds to the
+     * {@code -XX:+/-UseMontgomeryMultiplyIntrinsic} flag.
      *
      * @param enable {@code true} to enable, {@code false} to disable.
      * @return This builder instance.
@@ -2226,7 +2253,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Enables or disables the Montgomery square intrinsic. Corresponds to the {@code -XX:+/-UseMontgomerySquareIntrinsic} flag.
+     * Enables or disables the Montgomery square intrinsic. Corresponds to the
+     * {@code -XX:+/-UseMontgomerySquareIntrinsic} flag.
      *
      * @param enable {@code true} to enable, {@code false} to disable.
      * @return This builder instance.
@@ -2237,7 +2265,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Enables or disables the unconditional use of CMove instructions. Corresponds to the {@code -XX:+/-UseCMoveUnconditionally} flag.
+     * Enables or disables the unconditional use of CMove instructions. Corresponds to the
+     * {@code -XX:+/-UseCMoveUnconditionally} flag.
      *
      * @param enable {@code true} to enable, {@code false} to disable.
      * @return This builder instance.
@@ -2295,7 +2324,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the number of iterations for loop strip mining in short loops. Corresponds to the {@code -XX:LoopStripMiningIterShortLoop} flag.
+     * Sets the number of iterations for loop strip mining in short loops. Corresponds to the
+     * {@code -XX:LoopStripMiningIterShortLoop} flag.
      *
      * @param iterationCount The number of iterations.
      * @return This builder instance.
@@ -2348,7 +2378,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      */
     public JavaExecutableCLIBuilder enableDTraceAllocProbes() {
         if (!OperatingSystem.isLinux() && !OperatingSystem.isMac())
-            throw new UnsupportedOperationException("DTrace allocation probes are only supported on macOS and Linux systems.");
+            throw new UnsupportedOperationException(
+                "DTrace allocation probes are only supported on macOS and Linux systems.");
 
         this.arguments.add("-XX:+DTraceAllocProbes");
         return this;
@@ -2362,7 +2393,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      */
     public JavaExecutableCLIBuilder enableDTraceMethodProbes() {
         if (!OperatingSystem.isLinux() && !OperatingSystem.isMac())
-            throw new UnsupportedOperationException("DTrace method probes are only supported on macOS and Linux systems.");
+            throw new UnsupportedOperationException(
+                "DTrace method probes are only supported on macOS and Linux systems.");
 
         this.arguments.add("-XX:+DTraceMethodProbes");
         return this;
@@ -2376,14 +2408,16 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      */
     public JavaExecutableCLIBuilder enableDTraceMonitorProbes() {
         if (!OperatingSystem.isLinux() && !OperatingSystem.isMac())
-            throw new UnsupportedOperationException("DTrace monitor probes are only supported on macOS and Linux systems.");
+            throw new UnsupportedOperationException(
+                "DTrace monitor probes are only supported on macOS and Linux systems.");
 
         this.arguments.add("-XX:+DTraceMonitorProbes");
         return this;
     }
 
     /**
-     * Enables dumping of the heap to a file on an {@link OutOfMemoryError}. Corresponds to the {@code -XX:+HeapDumpOnOutOfMemoryError} flag.
+     * Enables dumping of the heap to a file on an {@link OutOfMemoryError}. Corresponds to the
+     * {@code -XX:+HeapDumpOnOutOfMemoryError} flag.
      *
      * @return This builder instance.
      */
@@ -2417,7 +2451,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Enables printing of a class instance histogram after a {@code Control+C} event. Corresponds to the {@code -XX:+PrintClassHistogram} flag.
+     * Enables printing of a class instance histogram after a {@code Control+C} event. Corresponds to the
+     * {@code -XX:+PrintClassHistogram} flag.
      *
      * @return This builder instance.
      */
@@ -2427,7 +2462,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Enables printing of concurrent locks after a {@code Control+C} event. Corresponds to the {@code -XX:+PrintConcurrentLocks} flag.
+     * Enables printing of concurrent locks after a {@code Control+C} event. Corresponds to the
+     * {@code -XX:+PrintConcurrentLocks} flag.
      *
      * @return This builder instance.
      */
@@ -2502,7 +2538,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Disables explicit garbage collection calls (e.g., from {@code System.gc()}). Corresponds to the {@code -XX:+DisableExplicitGC} flag.
+     * Disables explicit garbage collection calls (e.g., from {@code System.gc()}). Corresponds to the
+     * {@code -XX:+DisableExplicitGC} flag.
      *
      * @return This builder instance.
      */
@@ -2512,7 +2549,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Enables concurrent invocation of explicit garbage collection. Corresponds to the {@code -XX:+ExplicitGCInvokesConcurrent} flag.
+     * Enables concurrent invocation of explicit garbage collection. Corresponds to the
+     * {@code -XX:+ExplicitGCInvokesConcurrent} flag.
      *
      * @return This builder instance.
      */
@@ -2522,7 +2560,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the number of initial samples for G1 adaptive IHOP. Corresponds to the {@code -XX:G1AdaptiveIHOPNumInitialSamples} flag.
+     * Sets the number of initial samples for G1 adaptive IHOP. Corresponds to the
+     * {@code -XX:G1AdaptiveIHOPNumInitialSamples} flag.
      *
      * @param sampleCount The number of samples.
      * @return This builder instance.
@@ -2567,7 +2606,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the maximum percentage of the heap to be used for the young generation with G1 GC. Corresponds to the {@code -XX:G1MaxNewSizePercent} flag.
+     * Sets the maximum percentage of the heap to be used for the young generation with G1 GC. Corresponds to the
+     * {@code -XX:G1MaxNewSizePercent} flag.
      *
      * @param percent The percentage of the heap.
      * @return This builder instance.
@@ -2581,7 +2621,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the target number of mixed GCs after a marking cycle for G1 GC. Corresponds to the {@code -XX:G1MixedGCCountTarget} flag.
+     * Sets the target number of mixed GCs after a marking cycle for G1 GC. Corresponds to the
+     * {@code -XX:G1MixedGCCountTarget} flag.
      *
      * @param targetCount The target number of mixed GCs.
      * @return This builder instance.
@@ -2595,7 +2636,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the live threshold percentage for a region to be included in a mixed GC cycle with G1 GC. Corresponds to the {@code -XX:G1MixedGCLiveThresholdPercent} flag.
+     * Sets the live threshold percentage for a region to be included in a mixed GC cycle with G1 GC. Corresponds to the
+     * {@code -XX:G1MixedGCLiveThresholdPercent} flag.
      *
      * @param percent The live threshold percentage.
      * @return This builder instance.
@@ -2609,7 +2651,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the percentage of the heap to use for the young generation with G1 GC. Corresponds to the {@code -XX:G1NewSizePercent} flag.
+     * Sets the percentage of the heap to use for the young generation with G1 GC. Corresponds to the
+     * {@code -XX:G1NewSizePercent} flag.
      *
      * @param percent The percentage of the heap.
      * @return This builder instance.
@@ -2623,7 +2666,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the threshold percentage for including old regions in a G1 collection set. Corresponds to the {@code -XX:G1OldCSetRegionThresholdPercent} flag.
+     * Sets the threshold percentage for including old regions in a G1 collection set. Corresponds to the
+     * {@code -XX:G1OldCSetRegionThresholdPercent} flag.
      *
      * @param percent The threshold percentage.
      * @return This builder instance.
@@ -2637,7 +2681,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the percentage of the heap to reserve for G1 GC to reduce the risk of promotion failure. Corresponds to the {@code -XX:G1ReservePercent} flag.
+     * Sets the percentage of the heap to reserve for G1 GC to reduce the risk of promotion failure. Corresponds to the
+     * {@code -XX:G1ReservePercent} flag.
      *
      * @param percent The percentage of the heap to reserve.
      * @return This builder instance.
@@ -2695,7 +2740,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the heap occupancy percentage at which to start a concurrent GC cycle. Corresponds to the {@code -XX:InitiatingHeapOccupancyPercent} flag.
+     * Sets the heap occupancy percentage at which to start a concurrent GC cycle. Corresponds to the
+     * {@code -XX:InitiatingHeapOccupancyPercent} flag.
      *
      * @param percent The heap occupancy percentage.
      * @return This builder instance.
@@ -2746,7 +2792,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the maximum percentage of free heap space after a GC to avoid shrinking. Corresponds to the {@code -XX:MaxHeapFreeRatio} flag.
+     * Sets the maximum percentage of free heap space after a GC to avoid shrinking. Corresponds to the
+     * {@code -XX:MaxHeapFreeRatio} flag.
      *
      * @param percent The maximum free heap ratio percentage.
      * @return This builder instance.
@@ -2828,7 +2875,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the maximum tenuring threshold for promoting objects to the old generation. Corresponds to the {@code -XX:MaxTenuringThreshold} flag.
+     * Sets the maximum tenuring threshold for promoting objects to the old generation. Corresponds to the
+     * {@code -XX:MaxTenuringThreshold} flag.
      *
      * @param threshold The maximum tenuring threshold.
      * @return This builder instance.
@@ -2862,7 +2910,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the minimum percentage of free heap space after a GC to avoid expansion. Corresponds to the {@code -XX:MinHeapFreeRatio} flag.
+     * Sets the minimum percentage of free heap space after a GC to avoid expansion. Corresponds to the
+     * {@code -XX:MinHeapFreeRatio} flag.
      *
      * @param percent The minimum free heap ratio percentage.
      * @return This builder instance.
@@ -2907,7 +2956,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the number of threads for parallel garbage collection. Corresponds to the {@code -XX:ParallelGCThreads} flag.
+     * Sets the number of threads for parallel garbage collection. Corresponds to the {@code -XX:ParallelGCThreads}
+     * flag.
      *
      * @param threadCount The number of threads.
      * @return This builder instance.
@@ -2932,7 +2982,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Enables printing of adaptive generation sizing information. Corresponds to the {@code -XX:+PrintAdaptiveSizePolicy} flag.
+     * Enables printing of adaptive generation sizing information. Corresponds to the
+     * {@code -XX:+PrintAdaptiveSizePolicy} flag.
      *
      * @return This builder instance.
      */
@@ -2942,7 +2993,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the amount of time a softly reachable object will be kept alive for each megabyte of free heap space. Corresponds to the {@code -XX:SoftRefLRUPolicyMSPerMB} flag.
+     * Sets the amount of time a softly reachable object will be kept alive for each megabyte of free heap space.
+     * Corresponds to the {@code -XX:SoftRefLRUPolicyMSPerMB} flag.
      *
      * @param time The time to keep softly reachable objects alive.
      * @param unit The unit of time.
@@ -2969,7 +3021,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the age threshold for string deduplication. Corresponds to the {@code -XX:StringDeduplicationAgeThreshold} flag.
+     * Sets the age threshold for string deduplication. Corresponds to the {@code -XX:StringDeduplicationAgeThreshold}
+     * flag.
      *
      * @param threshold The age threshold.
      * @return This builder instance.
@@ -2997,7 +3050,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     }
 
     /**
-     * Sets the target survivor space occupancy percentage after a young GC. Corresponds to the {@code -XX:TargetSurvivorRatio} flag.
+     * Sets the target survivor space occupancy percentage after a young GC. Corresponds to the
+     * {@code -XX:TargetSurvivorRatio} flag.
      *
      * @param percent The target survivor ratio percentage.
      * @return This builder instance.
@@ -3209,6 +3263,7 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
         if (!preArgument.isEmpty()) {
             command.add(preArgument);
         }
+
         command.add(primaryArgument);
         command.addAll(arguments);
 
@@ -3228,7 +3283,8 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
 
         try {
             Process process = processBuilder.start();
-            ProcessExecution.enforceTimeout(process, timeoutDuration, timeoutUnit, resolveExecutableName(enableConsole));
+            ProcessExecution.enforceTimeout(process, timeoutDuration, timeoutUnit,
+                resolveExecutableName(enableConsole));
             return process;
         } catch (Exception exception) {
             throw new RuntimeException("Failed to start Java process", exception);
@@ -3253,9 +3309,21 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      */
     @Getter
     public enum LaunchType {
+        /**
+         * Launches a compiled main class by name.
+         */
         CLASS_FILE,
+        /**
+         * Launches the main class of a JAR using {@code -jar}.
+         */
         JAR_FILE("-jar"),
+        /**
+         * Launches a module using {@code -m}.
+         */
         MODULE("-m"),
+        /**
+         * Launches a Java source file directly.
+         */
         SOURCE_FILE;
 
         private final String preArgument;
@@ -3274,9 +3342,21 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      */
     @Getter
     public enum AccessMode {
+        /**
+         * Allows the access controlled by the option.
+         */
         ALLOW("allow"),
+        /**
+         * Allows the access and requests a warning.
+         */
         WARN("warn"),
+        /**
+         * Rejects the access controlled by the option.
+         */
         DENY("deny"),
+        /**
+         * Allows the access and requests diagnostic details; unsupported by the illegal-native-access helper.
+         */
         DEBUG("debug");
 
         private final String mode;
@@ -3291,7 +3371,13 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      */
     @Getter
     public enum EnabledDisabled {
+        /**
+         * Selects the {@code enabled} state.
+         */
         ENABLED,
+        /**
+         * Selects the {@code disabled} state.
+         */
         DISABLED;
 
         private final String state;
@@ -3306,8 +3392,17 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      */
     @Getter
     public enum RootModule {
+        /**
+         * Selects the default root modules.
+         */
         ALL_DEFAULT,
+        /**
+         * Selects all system modules.
+         */
         ALL_SYSTEM,
+        /**
+         * Selects all modules on the module path.
+         */
         ALL_MODULE_PATH;
 
         private final String module;
@@ -3322,9 +3417,21 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      */
     @Getter
     public enum VerboseComponent {
+        /**
+         * Requests class loading and unloading messages.
+         */
         CLASS,
+        /**
+         * Requests garbage collection messages.
+         */
         GC,
+        /**
+         * Requests native method and JNI messages.
+         */
         JNI,
+        /**
+         * Requests module loading messages.
+         */
         MODULE;
 
         private final String component;
@@ -3340,14 +3447,28 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
     public static final class LoggingConfiguration {
         private final List<LogSelection> selections = new ArrayList<>();
         private LogOutput output;
-        private final EnumSet<LogDecorator> decorators = EnumSet.noneOf(LogDecorator.class);
+        private final Set<LogDecorator> decorators = EnumSet.noneOf(LogDecorator.class);
 
+        /**
+         * Appends a log selection to this configuration.
+         *
+         * @param selection the selection to append; must not be null
+         * @return this configuration
+         * @throws NullPointerException if selection is null
+         */
         public LoggingConfiguration select(LogSelection selection) {
             Objects.requireNonNull(selection, "Log selection cannot be null");
             this.selections.add(selection);
             return this;
         }
 
+        /**
+         * Appends log selections in the supplied order.
+         *
+         * @param selectionArray the selections to append; neither the array nor its elements may be null
+         * @return this configuration
+         * @throws NullPointerException if the array or any selection is null
+         */
         public LoggingConfiguration select(LogSelection... selectionArray) {
             Objects.requireNonNull(selectionArray, "Log selections cannot be null");
             for (LogSelection selection : selectionArray) {
@@ -3357,11 +3478,25 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             return this;
         }
 
+        /**
+         * Replaces the destination for this logging configuration.
+         *
+         * @param output the destination and output options; must not be null
+         * @return this configuration
+         * @throws NullPointerException if output is null
+         */
         public LoggingConfiguration output(LogOutput output) {
             this.output = Objects.requireNonNull(output, "Log output cannot be null");
             return this;
         }
 
+        /**
+         * Adds log decorators, retaining existing decorators and ignoring duplicates.
+         *
+         * @param decoratorArray the decorators to add; neither the array nor its elements may be null
+         * @return this configuration
+         * @throws NullPointerException if the array or any decorator is null
+         */
         public LoggingConfiguration decorators(LogDecorator... decoratorArray) {
             Objects.requireNonNull(decoratorArray, "Log decorators cannot be null");
             for (LogDecorator decorator : decoratorArray) {
@@ -3373,7 +3508,7 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
         }
 
         private String asArgument() {
-            StringBuilder builder = new StringBuilder();
+            var builder = new StringBuilder();
             if (!selections.isEmpty()) {
                 builder.append(selections.stream().map(LogSelection::asToken).collect(Collectors.joining(",")));
             }
@@ -3383,8 +3518,9 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             boolean hasOutputOptions = hasOutput && output.hasOptions();
 
             if (hasOutput || hasDecorators) {
-                if (!builder.isEmpty())
+                if (!builder.isEmpty()) {
                     builder.append(":");
+                }
 
                 if (hasOutput) {
                     builder.append(output.destination());
@@ -3414,40 +3550,78 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
         private LogLevel level = LogLevel.INFO;
         private String literalToken;
 
+        /**
+         * Creates a selection with no explicit tags and the {@link LogLevel#INFO} level.
+         *
+         * @return a new selection that initially serializes as {@code *=info}
+         */
         public static LogSelection create() {
             return new LogSelection();
         }
 
+        /**
+         * Creates a selection that emits a literal token unchanged.
+         * The literal takes precedence over any subsequently configured tags or level.
+         *
+         * @param token the complete selector token; must not be null
+         * @return a new literal selection
+         * @throws NullPointerException if token is null
+         */
         public static LogSelection literal(String token) {
-            LogSelection selection = new LogSelection();
+            var selection = new LogSelection();
             selection.literalToken = Objects.requireNonNull(token, "Log selector literal cannot be null");
             return selection;
         }
 
+        /**
+         * Creates a selection with no explicit tags and the specified level.
+         * The selector is serialized as {@code *=<level>}.
+         *
+         * @param level the logging level; must not be null
+         * @return a new selection
+         * @throws NullPointerException if level is null
+         */
         public static LogSelection all(LogLevel level) {
             return create().level(level);
         }
 
+        /**
+         * Appends tags, which are joined with {@code +} when the selection is serialized.
+         * Tags do not affect a selection created with {@link #literal(String)}.
+         *
+         * @param tags the nonblank tags to append; the array must not be null
+         * @return this selection
+         * @throws NullPointerException if the array is null
+         * @throws IllegalArgumentException if a tag is null or blank
+         */
         public LogSelection tags(String... tags) {
             Objects.requireNonNull(tags, "Log tags cannot be null");
             for (String tag : tags) {
                 if (tag == null || tag.isBlank())
                     throw new IllegalArgumentException("Log tag cannot be null or blank");
+
                 this.tags.add(tag);
             }
 
             return this;
         }
 
+        /**
+         * Sets the logging level for this selection.
+         * The level does not affect a selection created with {@link #literal(String)}.
+         *
+         * @param level the logging level; must not be null
+         * @return this selection
+         * @throws NullPointerException if level is null
+         */
         public LogSelection level(LogLevel level) {
             this.level = Objects.requireNonNull(level, "Log level cannot be null");
             return this;
         }
 
         private String asToken() {
-            if (literalToken != null) {
+            if (literalToken != null)
                 return literalToken;
-            }
 
             String selector = tags.isEmpty() ? "*" : String.join("+", tags);
             return selector + "=" + level.token();
@@ -3458,11 +3632,29 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      * Represents different logging levels.
      */
     public enum LogLevel {
+        /**
+         * Selects the most detailed trace level.
+         */
         TRACE("trace"),
+        /**
+         * Selects the debug level.
+         */
         DEBUG("debug"),
+        /**
+         * Selects the informational level.
+         */
         INFO("info"),
+        /**
+         * Selects the warning level.
+         */
         WARNING("warning"),
+        /**
+         * Selects the error level.
+         */
         ERROR("error"),
+        /**
+         * Disables the selected logging.
+         */
         OFF("off");
 
         private final String token;
@@ -3471,6 +3663,11 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             this.token = token;
         }
 
+        /**
+         * Returns the token used for this log level in a JVM logging argument.
+         *
+         * @return the log level token
+         */
         public String token() {
             return token;
         }
@@ -3480,16 +3677,50 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      * Represents different decorators for log output.
      */
     public enum LogDecorator {
+        /**
+         * Includes the current date and time.
+         */
         TIME("time"),
+        /**
+         * Includes elapsed time since JVM startup.
+         */
         UPTIME("uptime"),
+        /**
+         * Includes the current time in milliseconds since the epoch.
+         */
         TIMEMILLIS("timemillis"),
+        /**
+         * Includes JVM uptime in milliseconds.
+         */
         UPTIMEMILLIS("uptimemillis"),
-        TIMEDELTA("timedelta"),
+        /**
+         * Emits the {@code timedelta} decorator token; support depends on the target JVM.
+         */
+        TIMEDELTA(
+            "timedelta"),
+        /**
+         * Emits the {@code ustamp} decorator token; support depends on the target JVM.
+         */
         USTAMP("ustamp"),
+        /**
+         * Includes the process identifier.
+         */
         PID("pid"),
+        /**
+         * Includes the thread identifier.
+         */
         TID("tid"),
+        /**
+         * Includes the message severity.
+         */
         LEVEL("level"),
+        /**
+         * Includes the message tag set.
+         */
         TAGS("tags"),
+        /**
+         * Includes the host name.
+         */
         HOSTNAME("hostname");
 
         private final String token;
@@ -3498,6 +3729,11 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             this.token = token;
         }
 
+        /**
+         * Returns the token used for this log decorator in a JVM logging argument.
+         *
+         * @return the log decorator token
+         */
         public String token() {
             return token;
         }
@@ -3514,23 +3750,55 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             this.destination = Objects.requireNonNull(destination, "Log output destination cannot be null");
         }
 
+        /**
+         * Creates a destination for standard output.
+         *
+         * @return a new standard-output destination
+         */
         public static LogOutput stdout() {
             return new LogOutput("stdout");
         }
 
+        /**
+         * Creates a destination for standard error.
+         *
+         * @return a new standard-error destination
+         */
         public static LogOutput stderr() {
             return new LogOutput("stderr");
         }
 
+        /**
+         * Creates a file destination using {@code file=} followed by the supplied path.
+         *
+         * @param path the log file path; must not be null
+         * @return a new file destination
+         * @throws NullPointerException if path is null
+         */
         public static LogOutput file(Path path) {
             Objects.requireNonNull(path, "Log file path cannot be null");
             return new LogOutput("file=" + path);
         }
 
+        /**
+         * Creates a destination from a literal JVM logging destination string.
+         *
+         * @param destination the destination token; must not be null
+         * @return a new output destination
+         * @throws NullPointerException if destination is null
+         */
         public static LogOutput custom(String destination) {
             return new LogOutput(destination);
         }
 
+        /**
+         * Appends an output option as {@code key=value}, retaining any earlier options.
+         *
+         * @param key the option name; must not be null
+         * @param value the option value; must not be null
+         * @return this output destination
+         * @throws NullPointerException if key or value is null
+         */
         public LogOutput option(String key, String value) {
             Objects.requireNonNull(key, "Output option key cannot be null");
             Objects.requireNonNull(value, "Output option value cannot be null");
@@ -3538,11 +3806,23 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             return this;
         }
 
+        /**
+         * Appends {@code filecount} and {@code filesize} options for log rotation.
+         *
+         * @param fileCount the positive number of rotated files
+         * @param fileSize the positive size of each file in the supplied unit
+         * @param unit the size suffix to use; must not be null
+         * @return this output destination
+         * @throws IllegalArgumentException if fileCount or fileSize is zero or negative
+         * @throws NullPointerException if unit is null
+         */
         public LogOutput rotateFiles(int fileCount, long fileSize, ByteUnit unit) {
             if (fileCount <= 0)
                 throw new IllegalArgumentException("File count must be positive");
+
             if (fileSize <= 0)
                 throw new IllegalArgumentException("File size must be positive");
+
             Objects.requireNonNull(unit, "Byte unit cannot be null");
             this.options.add("filecount=" + fileCount);
             this.options.add("filesize=" + fileSize + unit.getUnit());
@@ -3567,9 +3847,21 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      */
     @Getter
     public enum ByteUnit {
+        /**
+         * Represents bytes without a size suffix.
+         */
         BYTES(""),
+        /**
+         * Represents units of 1,024 bytes with the {@code K} suffix.
+         */
         KILOBYTES("K"),
+        /**
+         * Represents units of 1,048,576 bytes with the {@code M} suffix.
+         */
         MEGABYTES("M"),
+        /**
+         * Represents units of 1,073,741,824 bytes with the {@code G} suffix.
+         */
         GIGABYTES("G");
 
         private static final long MULTIPLIER = 1024L;
@@ -3580,6 +3872,13 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             this.unit = unit;
         }
 
+        /**
+         * Converts a size in this unit to bytes using powers of 1,024.
+         * Negative values are accepted; multiplication uses ordinary {@code long} arithmetic without overflow checks.
+         *
+         * @param size the size expressed in this unit
+         * @return the size in bytes, subject to long overflow
+         */
         public long toBytes(long size) {
             return switch (this) {
                 case BYTES -> size;
@@ -3595,8 +3894,17 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      */
     @Getter
     public enum AutoOnOff {
+        /**
+         * Lets the JVM choose whether to enable the option.
+         */
         AUTO,
+        /**
+         * Explicitly enables the option.
+         */
         ON,
+        /**
+         * Explicitly disables the option.
+         */
         OFF;
 
         private final String mode;
@@ -3611,14 +3919,41 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      */
     @Getter
     public enum SettingCategory {
+        /**
+         * Requests all settings categories.
+         */
         ALL,
+        /**
+         * Requests locale settings.
+         */
         LOCALE,
+        /**
+         * Requests system properties.
+         */
         PROPERTIES,
+        /**
+         * Requests all security settings.
+         */
         SECURITY_ALL,
+        /**
+         * Requests security properties.
+         */
         SECURITY_PROPERTIES,
+        /**
+         * Requests installed security provider settings.
+         */
         SECURITY_PROVIDERS,
+        /**
+         * Requests TLS configuration settings.
+         */
         SECURITY_TLS,
+        /**
+         * Requests virtual machine settings.
+         */
         VM,
+        /**
+         * Requests host system or container settings.
+         */
         SYSTEM;
 
         private final String categoryName;
@@ -3630,8 +3965,20 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
 
     /**
      * Represents an option for Java Flight Recorder (JFR).
+     *
+     * @param name the JFR option name
+     * @param value the serialized option value
      */
     public record FlightRecorderOption(String name, String value) {
+        /**
+         * Creates a {@code globalbuffersize} option for the size of each global JFR buffer.
+         *
+         * @param size the nonnegative buffer or storage size in the supplied unit
+         * @param unit the size suffix to use; must not be null
+         * @return a new JFR option with the supplied size and unit suffix
+         * @throws NullPointerException if unit is null
+         * @throws IllegalArgumentException if size is negative
+         */
         public static FlightRecorderOption globalBufferSize(long size, ByteUnit unit) {
             Objects.requireNonNull(unit, "Byte unit cannot be null");
 
@@ -3641,6 +3988,15 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             return new FlightRecorderOption("globalbuffersize", size + unit.getUnit());
         }
 
+        /**
+         * Creates a {@code maxchunksize} option for the maximum JFR chunk size.
+         *
+         * @param size the nonnegative buffer or storage size in the supplied unit
+         * @param unit the size suffix to use; must not be null
+         * @return a new JFR option with the supplied size and unit suffix
+         * @throws NullPointerException if unit is null
+         * @throws IllegalArgumentException if size is negative
+         */
         public static FlightRecorderOption maxChunkSize(long size, ByteUnit unit) {
             Objects.requireNonNull(unit, "Byte unit cannot be null");
 
@@ -3650,6 +4006,15 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             return new FlightRecorderOption("maxchunksize", size + unit.getUnit());
         }
 
+        /**
+         * Creates a {@code memorysize} option for the memory size reserved for JFR.
+         *
+         * @param size the nonnegative buffer or storage size in the supplied unit
+         * @param unit the size suffix to use; must not be null
+         * @return a new JFR option with the supplied size and unit suffix
+         * @throws NullPointerException if unit is null
+         * @throws IllegalArgumentException if size is negative
+         */
         public static FlightRecorderOption memorySize(long size, ByteUnit unit) {
             Objects.requireNonNull(unit, "Byte unit cannot be null");
 
@@ -3659,6 +4024,13 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             return new FlightRecorderOption("memorysize", size + unit.getUnit());
         }
 
+        /**
+         * Creates a {@code numglobalbuffers} option for the number of global JFR buffers.
+         *
+         * @param count the nonnegative number of global JFR buffers
+         * @return a new JFR option
+         * @throws IllegalArgumentException if count is negative
+         */
         public static FlightRecorderOption numGlobalBuffers(int count) {
             if (count < 0)
                 throw new IllegalArgumentException("Number of global buffers cannot be negative.");
@@ -3666,6 +4038,13 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             return new FlightRecorderOption("numglobalbuffers", Integer.toString(count));
         }
 
+        /**
+         * Creates a {@code oldobjectqueuesize} option for the number of old objects retained for sampling.
+         *
+         * @param size the nonnegative number of old objects retained for sampling
+         * @return a new JFR option
+         * @throws IllegalArgumentException if size is negative
+         */
         public static FlightRecorderOption oldObjectQueueSize(int size) {
             if (size < 0)
                 throw new IllegalArgumentException("Old object queue size cannot be negative.");
@@ -3673,19 +4052,45 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             return new FlightRecorderOption("oldobjectqueuesize", Integer.toString(size));
         }
 
+        /**
+         * Creates the {@code preserverecording} option controlling preservation of recording data.
+         *
+         * @param preserve whether recording data should be preserved
+         * @return a new JFR option
+         */
         public static FlightRecorderOption preserveRepository(boolean preserve) {
             return new FlightRecorderOption("preserverecording", Boolean.toString(preserve));
         }
 
+        /**
+         * Creates the {@code repositorypath} option for the JFR repository directory.
+         *
+         * @param path the repository directory; must not be null
+         * @return a new JFR option containing the path string
+         * @throws NullPointerException if path is null
+         */
         public static FlightRecorderOption repositoryPath(Path path) {
             Objects.requireNonNull(path, "Path cannot be null");
             return new FlightRecorderOption("repositorypath", path.toString());
         }
 
+        /**
+         * Creates the {@code retransform} option controlling retransformation of event classes.
+         *
+         * @param retransform whether event classes should be retransformed
+         * @return a new JFR option
+         */
         public static FlightRecorderOption retransformEventClasses(boolean retransform) {
             return new FlightRecorderOption("retransform", Boolean.toString(retransform));
         }
 
+        /**
+         * Creates a {@code stackdepth} option for the maximum recorded stack depth.
+         *
+         * @param depth the nonnegative maximum recorded stack depth
+         * @return a new JFR option
+         * @throws IllegalArgumentException if depth is negative
+         */
         public static FlightRecorderOption stackDepth(int depth) {
             if (depth < 0)
                 throw new IllegalArgumentException("Stack depth cannot be negative.");
@@ -3693,6 +4098,14 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             return new FlightRecorderOption("stackdepth", Integer.toString(depth));
         }
 
+        /**
+         * Creates a {@code threadbuffersize} option for the size of each thread-local JFR buffer.
+         *
+         * @param size the buffer or storage size in the supplied unit
+         * @param unit the size suffix to use; must not be null
+         * @return a new JFR option with the supplied size and unit suffix
+         * @throws NullPointerException if unit is null
+         */
         public static FlightRecorderOption threadBufferSize(long size, ByteUnit unit) {
             Objects.requireNonNull(unit, "Byte unit cannot be null");
             return new FlightRecorderOption("threadbuffersize", size + unit.getUnit());
@@ -3701,8 +4114,21 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
 
     /**
      * Represents parameters for starting a Java Flight Recorder (JFR) recording.
+     *
+     * @param name the JFR recording parameter name
+     * @param value the serialized recording parameter value
      */
     public record FlightRecorderParameters(String name, String value) {
+        /**
+         * Creates the {@code delay} parameter for the delay before recording starts.
+         * The value is serialized as the decimal result of {@link TimeUnit#toMillis(long)}, without a unit suffix.
+         *
+         * @param duration the nonnegative delay before recording starts
+         * @param unit the time unit of duration; must not be null
+         * @return a new recording parameter containing the converted value
+         * @throws NullPointerException if unit is null
+         * @throws IllegalArgumentException if duration is negative
+         */
         public static FlightRecorderParameters delay(long duration, TimeUnit unit) {
             Objects.requireNonNull(unit, "TimeUnit cannot be null");
 
@@ -3712,14 +4138,36 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             return new FlightRecorderParameters("delay", Long.toString(unit.toMillis(duration)));
         }
 
+        /**
+         * Creates the {@code disk} recording parameter.
+         *
+         * @param toDisk whether recording data should be written to disk
+         * @return a new recording parameter
+         */
         public static FlightRecorderParameters writeToDisk(boolean toDisk) {
             return new FlightRecorderParameters("disk", Boolean.toString(toDisk));
         }
 
+        /**
+         * Creates the {@code dumponexit} recording parameter.
+         *
+         * @param dump whether the recording should be dumped when the JVM exits
+         * @return a new recording parameter
+         */
         public static FlightRecorderParameters dumpOnExit(boolean dump) {
             return new FlightRecorderParameters("dumponexit", Boolean.toString(dump));
         }
 
+        /**
+         * Creates the {@code duration} parameter for the recording duration.
+         * The value is serialized as the decimal result of {@link TimeUnit#toMillis(long)}, without a unit suffix.
+         *
+         * @param duration the nonnegative recording duration
+         * @param unit the time unit of duration; must not be null
+         * @return a new recording parameter containing the converted value
+         * @throws NullPointerException if unit is null
+         * @throws IllegalArgumentException if duration is negative
+         */
         public static FlightRecorderParameters duration(long duration, TimeUnit unit) {
             Objects.requireNonNull(unit, "TimeUnit cannot be null");
 
@@ -3729,16 +4177,39 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             return new FlightRecorderParameters("duration", Long.toString(unit.toMillis(duration)));
         }
 
+        /**
+         * Creates the {@code filename} parameter for the recording output file.
+         *
+         * @param path the recording output file; must not be null
+         * @return a new recording parameter containing the path string
+         * @throws NullPointerException if path is null
+         */
         public static FlightRecorderParameters filename(Path path) {
             Objects.requireNonNull(path, "Path cannot be null");
             return new FlightRecorderParameters("filename", path.toString());
         }
 
+        /**
+         * Creates the {@code name} recording parameter with the supplied value unchanged.
+         *
+         * @param identifier the recording identifier; must not be null
+         * @return a new recording parameter
+         * @throws NullPointerException if identifier is null
+         */
         public static FlightRecorderParameters name(String identifier) {
             Objects.requireNonNull(identifier, "Identifier cannot be null");
             return new FlightRecorderParameters("name", identifier);
         }
 
+        /**
+         * Creates the {@code maxage} parameter limiting the age of retained recording data.
+         *
+         * @param age the nonnegative maximum age
+         * @param unit the age unit: seconds, minutes, hours, or days; must not be null
+         * @return a new parameter with an s, m, h, or d suffix
+         * @throws NullPointerException if unit is null
+         * @throws IllegalArgumentException if age is negative or unit is not one of the supported units
+         */
         public static FlightRecorderParameters maxAge(long age, TimeUnit unit) {
             Objects.requireNonNull(unit, "TimeUnit cannot be null");
 
@@ -3748,9 +4219,19 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             if (unit != TimeUnit.SECONDS && unit != TimeUnit.MINUTES && unit != TimeUnit.HOURS && unit != TimeUnit.DAYS)
                 throw new IllegalArgumentException("Max age must be specified in seconds, minutes, hours, or days.");
 
-            return new FlightRecorderParameters("maxage", age + unit.toString().substring(0, 1).toLowerCase(Locale.ROOT));
+            return new FlightRecorderParameters("maxage",
+                age + unit.toString().substring(0, 1).toLowerCase(Locale.ROOT));
         }
 
+        /**
+         * Creates the {@code maxsize} parameter limiting retained recording data.
+         *
+         * @param size the nonnegative maximum size
+         * @param unit megabytes or gigabytes; must not be null
+         * @return a new parameter with the size and unit suffix
+         * @throws NullPointerException if unit is null
+         * @throws IllegalArgumentException if size is negative or unit is bytes or kilobytes
+         */
         public static FlightRecorderParameters maxSize(long size, ByteUnit unit) {
             Objects.requireNonNull(unit, "Byte unit cannot be null.");
 
@@ -3763,25 +4244,59 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             return new FlightRecorderParameters("maxsize", size + unit.getUnit());
         }
 
+        /**
+         * Creates the {@code path-to-gc-roots} recording parameter.
+         *
+         * @param collect whether paths to garbage collection roots should be collected
+         * @return a new recording parameter
+         */
         public static FlightRecorderParameters collectPathToGCRoots(boolean collect) {
             return new FlightRecorderParameters("path-to-gc-roots", Boolean.toString(collect));
         }
 
+        /**
+         * Creates the {@code report-on-exit} recording parameter with the supplied value unchanged.
+         *
+         * @param name the name of the report to produce on exit; must not be null
+         * @return a new recording parameter
+         * @throws NullPointerException if name is null
+         */
         public static FlightRecorderParameters nameToReportOnExit(String name) {
             Objects.requireNonNull(name, "Name cannot be null");
             return new FlightRecorderParameters("report-on-exit", name);
         }
 
+        /**
+         * Creates the {@code settings} parameter for the recording settings file.
+         *
+         * @param path the recording settings file; must not be null
+         * @return a new recording parameter containing the path string
+         * @throws NullPointerException if path is null
+         */
         public static FlightRecorderParameters settingsFile(Path path) {
             Objects.requireNonNull(path, "Path cannot be null");
             return new FlightRecorderParameters("settings", path.toString());
         }
 
+        /**
+         * Creates the {@code option} recording parameter with the supplied value unchanged.
+         *
+         * @param value the recording option value; must not be null
+         * @return a new recording parameter
+         * @throws NullPointerException if value is null
+         */
         public static FlightRecorderParameters option(String value) {
             Objects.requireNonNull(value, "Option value cannot be null");
             return new FlightRecorderParameters("option", value);
         }
 
+        /**
+         * Creates the {@code event-setting} recording parameter with the supplied value unchanged.
+         *
+         * @param value the event setting expression; must not be null
+         * @return a new recording parameter
+         * @throws NullPointerException if value is null
+         */
         public static FlightRecorderParameters eventSetting(String value) {
             Objects.requireNonNull(value, "Event setting value cannot be null");
             return new FlightRecorderParameters("event-setting", value);
@@ -3798,8 +4313,17 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      */
     @Getter
     public enum NativeMemoryTracking {
+        /**
+         * Disables native memory tracking.
+         */
         OFF,
+        /**
+         * Tracks native memory totals by subsystem.
+         */
         SUMMARY,
+        /**
+         * Tracks native memory with allocation site details.
+         */
         DETAIL;
 
         private final String state;
@@ -3814,8 +4338,17 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      */
     @Getter
     public enum BranchProtectionMode {
+        /**
+         * Disables branch protection.
+         */
         NONE("none"),
+        /**
+         * Selects the standard branch protection mode.
+         */
         STANDARD("standard"),
+        /**
+         * Selects return address signing with pointer authentication.
+         */
         PAC_RET("pac-ret");
 
         private final String mode;
@@ -3829,9 +4362,21 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      * Represents different prefetch styles for allocation.
      */
     public enum PrefetchStyle {
+        /**
+         * Disables allocation prefetching with style {@code 0}.
+         */
         DO_NOT(0),
+        /**
+         * Selects allocation prefetch style {@code 1}.
+         */
         AFTER_ALLOCATE(1),
+        /**
+         * Selects prefetching based on the TLAB watermark with style {@code 2}.
+         */
         TLAB_WATERMARK_POINTER(2),
+        /**
+         * Selects prefetching per cache line with style {@code 3}.
+         */
         PER_CACHE_LINE(3);
 
         private final int styleInt;
@@ -3840,6 +4385,11 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
             this.styleInt = styleInt;
         }
 
+        /**
+         * Returns the numeric value used by {@code -XX:AllocatePrefetchStyle}.
+         *
+         * @return the prefetch style code, from 0 through 3
+         */
         public int asInt() {
             return styleInt;
         }
@@ -3850,15 +4400,46 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      */
     @Getter
     public enum CompileCommand {
+        /**
+         * Requests a debugger breakpoint for matching method compilation.
+         */
         BREAK("break"),
+        /**
+         * Restricts compilation to matching methods.
+         */
         COMPILE_ONLY("compileonly"),
+        /**
+         * Prevents matching methods from being inlined.
+         */
         DO_NOT_INLINE("dontinline"),
+        /**
+         * Excludes matching methods from compilation.
+         */
         EXCLUDE("exclude"),
-        HELP("help"),
+        /**
+         * Requests compiler command help.
+         */
+        HELP(
+            "help"),
+        /**
+         * Requests inlining of matching methods.
+         */
         INLINE("inline"),
+        /**
+         * Requests compilation logging for matching methods.
+         */
         LOG("log"),
+        /**
+         * Applies a compiler option to matching methods.
+         */
         OPTION("option"),
+        /**
+         * Requests generated assembly for matching methods.
+         */
         PRINT("print"),
+        /**
+         * Suppresses compiler command announcements.
+         */
         QUIET("quiet");
 
         private final String command;
@@ -3873,7 +4454,13 @@ public class JavaExecutableCLIBuilder implements CLIBuilder<Process, JavaExecuta
      */
     @Getter
     public enum DataModel {
+        /**
+         * Emits the {@code d32} option for a JVM supporting the 32-bit data model.
+         */
         DATA_32("d32"),
+        /**
+         * Emits the {@code d64} option for a JVM supporting the 64-bit data model.
+         */
         DATA_64("d64");
 
         private final String model;

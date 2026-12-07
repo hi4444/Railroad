@@ -1,68 +1,74 @@
 package dev.railroadide.railroad.ide.language;
 
-import dev.railroadide.railroad.ide.completion.CompletionProvider;
-import dev.railroadide.railroad.ide.diagnostics.DiagnosticsProvider;
-import dev.railroadide.railroad.ide.language.index.ProjectLanguageIndexPersistence;
-import dev.railroadide.railroad.ide.language.index.ProjectLanguageIndexer;
-import dev.railroadide.railroad.ide.signature.SignatureHelpProvider;
+import dev.railroadide.railroad.ide.sst.document.api.DocumentId;
+import dev.railroadide.railroad.ide.sst.provider.api.*;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
-import org.jspecify.annotations.Nullable;
-
 import java.io.File;
 import java.nio.file.Path;
-import java.util.Locale;
 import java.util.Set;
 
-public interface LanguageSupport {
+/**
+ * Host editor presentation for a language contribution; optional features live in its session.
+ */
+public interface LanguageSupport extends LanguageContribution {
+    /**
+     * Host storage identity. Built-ins retain their existing persisted index names.
+     *
+     * @return the stable host language identifier used for storage
+     */
     String languageId();
 
-    String displayName();
-
+    /**
+     * Declares filename suffixes recognized by the default matcher.
+     *
+     * @return the supported single or compound file extensions
+     */
     Set<String> fileExtensions();
 
-    default boolean supports(Path path) {
-        String name = path.getFileName().toString().toLowerCase(Locale.ROOT);
-        return fileExtensions().stream().anyMatch(ext -> name.endsWith("." + ext));
+    @Override
+    default LanguageId id() {
+        String id = languageId();
+        return new LanguageId(id.contains(":") ? id : "railroad:" + id);
     }
 
+    @Override
+    default LanguageMatcher matcher() {
+        return LanguageMatcher.any(fileExtensions().stream().map(LanguageMatcher::extension)
+            .toArray(LanguageMatcher[]::new));
+    }
+
+    /**
+     * Checks the path using the language matcher with an empty content prefix.
+     *
+     * @param path file path to test
+     * @return whether the path matches this language
+     */
+    default boolean supports(Path path) {
+        return matcher().match(new LanguageMatchInput(path, new byte[0])) > 0;
+    }
+
+    /**
+     * Checks the file using the language matcher with an empty content prefix.
+     *
+     * @param file file to test
+     * @return whether the file matches this language
+     */
     default boolean supports(File file) {
         return supports(file.toPath());
     }
 
-    EditorOpenView open(Project project, Path file);
+    /**
+     * Creates the host editor presentation for a document.
+     *
+     * @param project project owning the document
+     * @param documentId stable identity of the document to open
+     * @param file document file path
+     * @return the view and optional text editor for the document
+     */
+    EditorOpenView open(Project project, DocumentId documentId, Path file);
 
-    default boolean isTextBased() {
-        return true;
-    }
-
-    default boolean supportsDiagnostics() {
-        return diagnosticsFactory() != null;
-    }
-
-    default boolean supportsCompletion() {
-        return completionFactory() != null;
-    }
-
-    default boolean supportsSignatureHelp() {
-        return signatureHelpFactory() != null;
-    }
-
-    @Nullable
-    LanguageFeatureFactory<DiagnosticsProvider> diagnosticsFactory();
-
-    @Nullable
-    LanguageFeatureFactory<CompletionProvider> completionFactory();
-
-    @Nullable
-    LanguageFeatureFactory<SignatureHelpProvider> signatureHelpFactory();
-
-    @Nullable
-    default ProjectLanguageIndexer<?, ?> createIndexer() {
-        return null;
-    }
-
-    @Nullable
-    default ProjectLanguageIndexPersistence<?> createPersistence() {
-        return null;
+    @Override
+    default LanguageSession openSession(LanguageSessionContext context) {
+        return new LanguageSession(CapabilityRegistry.empty());
     }
 }

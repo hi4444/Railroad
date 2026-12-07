@@ -14,6 +14,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 
+/**
+ * Resolves the base Minecraft version used for the Fabric example mod from Switchboard metadata.
+ * Stores the resolved version and its branch name in the project context for later creation steps.
+ */
 public final class ResolveFabricMdkVersionStep implements CreationStep {
     @Override
     public String id() {
@@ -65,6 +69,7 @@ public final class ResolveFabricMdkVersionStep implements CreationStep {
     }
 
     // TODO: Make sure that this will always pick a newer closest release (if it exists) instead of an older one.
+
     private @NotNull MinecraftVersion findClosestRelease(MinecraftVersion version) {
         List<MinecraftVersion> versions = fetchAllVersions();
         long releaseTime = version.releaseTime().toEpochSecond(ZoneOffset.UTC);

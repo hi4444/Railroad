@@ -1,21 +1,36 @@
 package dev.railroadide.railroad.ide.ui.setup;
 
-import dev.railroadide.railroad.utility.OperatingSystem;
+import dev.railroadide.railroad.Railroad;
+import dev.railroadide.railroad.command.*;
+import dev.railroadide.railroad.ide.WorkspaceMode;
+import dev.railroadide.railroad.ide.WorkspaceModeController;
+import dev.railroadide.railroad.ide.runconfig.RunConfiguration;
+import dev.railroadide.railroad.ide.ui.IDEDockItem;
+import dev.railroadide.railroad.ide.ui.IDEWorkspaceActions;
+import dev.railroadide.railroad.plugin.spi.dto.Project;
+import dev.railroadide.railroad.settings.keybinds.Keybind;
 import dev.railroadide.railroad.settings.keybinds.KeybindData;
-import dev.railroadide.railroad.settings.ui.SettingsPane;
+import dev.railroadide.railroad.settings.keybinds.KeybindHandler;
 import dev.railroadide.railroad.ui.RRMenuBar;
 import dev.railroadide.railroad.ui.localized.LocalizedCheckMenuItem;
 import dev.railroadide.railroad.ui.localized.LocalizedMenu;
 import dev.railroadide.railroad.ui.localized.LocalizedMenuItem;
-import dev.railroadide.railroad.window.WindowManager;
-import javafx.application.Platform;
+import dev.railroadide.railroad.ui.localized.LocalizedRadioMenuItem;
+import dev.railroadide.railroad.utility.OperatingSystem;
+import dev.railroadide.railroad.vcs.git.GitRepositoryState;
+import javafx.beans.value.ObservableBooleanValue;
+import javafx.collections.ListChangeListener;
+import javafx.collections.WeakListChangeListener;
 import javafx.scene.control.MenuBar;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.SeparatorMenuItem;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.input.KeyCode;
-import javafx.scene.input.KeyCodeCombination;
-import javafx.scene.input.KeyCombination;
 import org.kordamp.ikonli.fontawesome6.FontAwesomeSolid;
 import org.kordamp.ikonli.javafx.FontIcon;
+
+import java.util.*;
+import java.util.function.Consumer;
 
 /**
  * Builds the main IDE menu bar with all menu items, accelerators, and icons.
@@ -24,99 +39,221 @@ public final class IDEMenuBarFactory {
     private IDEMenuBarFactory() {
     }
 
-    public static MenuBar create() {
-        var newFileItem = new LocalizedMenuItem("railroad.menu.file.new_file");
+    /**
+     * Builds the project menu bar with editor, workspace, and tool actions.
+     *
+     * @param project project whose files and workspace are being displayed
+     * @param viewModeController controller exposing workspace mode state and availability
+     * @param viewModeRequester callback for requesting a workspace mode change
+     * @param workspaceActions workspace navigation and tool-window actions
+     * @return configured IDE menu bar
+     */
+    public static MenuBar create(
+        Project project,
+        WorkspaceModeController viewModeController,
+        Consumer<WorkspaceMode> viewModeRequester,
+        IDEWorkspaceActions workspaceActions
+    ) {
+        var menuBar = new RRMenuBar(true);
+
+        var newFileItem = CommandMenuItems.create(Commands.NEW_FILE,
+            () -> CommandContext.forProject(project, menuBar));
         newFileItem.setGraphic(new FontIcon(FontAwesomeSolid.FILE));
-        newFileItem.setKeybindData(new KeybindData(KeyCode.N, new KeyCombination.Modifier[]{KeyCombination.SHORTCUT_DOWN}));
 
-        var openFileItem = new LocalizedMenuItem("railroad.menu.file.open_file");
+        var openFileItem = CommandMenuItems.create(Commands.OPEN_FILE,
+            () -> CommandContext.forProject(project, menuBar));
         openFileItem.setGraphic(new FontIcon(FontAwesomeSolid.FOLDER_OPEN));
-        openFileItem.setAccelerator(new KeyCodeCombination(KeyCode.O, KeyCombination.SHORTCUT_DOWN));
 
-        var saveItem = new LocalizedMenuItem("railroad.menu.file.save");
+        var openProjectItem = CommandMenuItems.create(Commands.OPEN_PROJECT,
+            () -> CommandContext.forProject(project, menuBar));
+        openProjectItem.setGraphic(new FontIcon(FontAwesomeSolid.FOLDER_OPEN));
+
+        var recentProjects = new LocalizedMenu("railroad.menu.file.recent_projects");
+        recentProjects.setGraphic(new FontIcon(FontAwesomeSolid.FOLDER_OPEN));
+        recentProjects.getItems().addAll(Railroad.PROJECT_MANAGER.getProjects().stream()
+            .sorted(Comparator.comparingLong(Project::getLastOpened).reversed())
+            .limit(5)
+            .map(recentProject -> {
+                var menuItem = new MenuItem(recentProject.getAlias());
+                CommandMenuItems.bind(menuItem, Commands.OPEN_RECENT_PROJECT,
+                    () -> CommandContext.withArgument(project, menuBar, recentProject));
+                return menuItem;
+            }).toList());
+
+        var saveItem = CommandMenuItems.create(Commands.SAVE,
+            () -> CommandContext.forProject(project, menuBar));
         saveItem.setGraphic(new FontIcon(FontAwesomeSolid.SAVE));
-        saveItem.setAccelerator(new KeyCodeCombination(KeyCode.S, KeyCombination.SHORTCUT_DOWN));
 
-        var saveAsItem = new LocalizedMenuItem("railroad.menu.file.save_as");
+        var saveAsItem = CommandMenuItems.create(Commands.SAVE_AS,
+            () -> CommandContext.forProject(project, menuBar));
         saveAsItem.setGraphic(new FontIcon(FontAwesomeSolid.SAVE));
-        saveAsItem.setAccelerator(new KeyCodeCombination(KeyCode.S, KeyCombination.SHORTCUT_DOWN, KeyCombination.SHIFT_DOWN));
 
-        var exitItem = new LocalizedMenuItem("railroad.menu.file.exit");
+        var saveAllItem = CommandMenuItems.create(Commands.SAVE_ALL,
+            () -> CommandContext.forProject(project, menuBar));
+        saveAllItem.setGraphic(new FontIcon(FontAwesomeSolid.SAVE));
+
+        var exitItem = CommandMenuItems.create(Commands.EXIT,
+            () -> CommandContext.forProject(project, menuBar));
         exitItem.setGraphic(new FontIcon(FontAwesomeSolid.SIGN_OUT_ALT));
-        exitItem.setAccelerator(new KeyCodeCombination(KeyCode.Q, KeyCombination.SHORTCUT_DOWN));
-        exitItem.setOnAction(e -> Platform.exit());
 
-        var undoItem = new LocalizedMenuItem("railroad.menu.edit.undo");
+        var undoItem = CommandMenuItems.create(EditCommands.UNDO, () -> CommandContext.forProject(project, menuBar));
         undoItem.setGraphic(new FontIcon(FontAwesomeSolid.UNDO));
-        undoItem.setAccelerator(new KeyCodeCombination(KeyCode.Z, KeyCombination.SHORTCUT_DOWN));
 
-        var redoItem = new LocalizedMenuItem("railroad.menu.edit.redo");
+        var redoItem = CommandMenuItems.create(EditCommands.REDO, () -> CommandContext.forProject(project, menuBar));
         redoItem.setGraphic(new FontIcon(FontAwesomeSolid.REDO));
-        redoItem.setAccelerator(new KeyCodeCombination(KeyCode.Y, KeyCombination.SHORTCUT_DOWN));
 
-        var cutItem = new LocalizedMenuItem("railroad.menu.edit.cut");
+        var cutItem = CommandMenuItems.create(EditCommands.CUT, () -> CommandContext.forProject(project, menuBar));
         cutItem.setGraphic(new FontIcon(FontAwesomeSolid.CUT));
-        cutItem.setAccelerator(new KeyCodeCombination(KeyCode.X, KeyCombination.SHORTCUT_DOWN));
 
-        var copyItem = new LocalizedMenuItem("railroad.menu.edit.copy");
+        var copyItem = CommandMenuItems.create(EditCommands.COPY, () -> CommandContext.forProject(project, menuBar));
         copyItem.setGraphic(new FontIcon(FontAwesomeSolid.COPY));
-        copyItem.setAccelerator(new KeyCodeCombination(KeyCode.C, KeyCombination.SHORTCUT_DOWN));
 
-        var pasteItem = new LocalizedMenuItem("railroad.menu.edit.paste");
+        var pasteItem = CommandMenuItems.create(EditCommands.PASTE, () -> CommandContext.forProject(project, menuBar));
         pasteItem.setGraphic(new FontIcon(FontAwesomeSolid.PASTE));
-        pasteItem.setAccelerator(new KeyCodeCombination(KeyCode.V, KeyCombination.SHORTCUT_DOWN));
 
-        var findItem = new LocalizedMenuItem("railroad.menu.edit.find");
+        var findItem = CommandMenuItems.create(EditCommands.FIND, () -> CommandContext.forProject(project, menuBar));
         findItem.setGraphic(new FontIcon(FontAwesomeSolid.SEARCH));
-        findItem.setAccelerator(new KeyCodeCombination(KeyCode.F, KeyCombination.SHORTCUT_DOWN));
 
-        var replaceItem = new LocalizedMenuItem("railroad.menu.edit.replace");
+        var replaceItem = CommandMenuItems.create(EditCommands.REPLACE,
+            () -> CommandContext.forProject(project, menuBar));
         replaceItem.setGraphic(new FontIcon(FontAwesomeSolid.SEARCH_PLUS));
-        replaceItem.setAccelerator(new KeyCodeCombination(KeyCode.H, KeyCombination.CONTROL_DOWN));
 
-        var projectExplorerItem = new LocalizedCheckMenuItem("railroad.menu.view.project_explorer", true);
-        projectExplorerItem.setGraphic(new FontIcon(FontAwesomeSolid.FOLDER));
-        projectExplorerItem.setAccelerator(new KeyCodeCombination(KeyCode.DIGIT1, KeyCombination.SHORTCUT_DOWN));
+        var findInFilesItem = CommandMenuItems.create(EditCommands.FIND_IN_FILES,
+            () -> CommandContext.forProject(project, menuBar));
+        findInFilesItem.setGraphic(new FontIcon(FontAwesomeSolid.FOLDER_OPEN));
+        var replaceInFilesItem = CommandMenuItems.create(EditCommands.REPLACE_IN_FILES,
+            () -> CommandContext.forProject(project, menuBar));
 
-        var propertiesItem = new LocalizedCheckMenuItem("railroad.menu.view.properties", true);
-        propertiesItem.setGraphic(new FontIcon(FontAwesomeSolid.INFO_CIRCLE));
-        propertiesItem.setAccelerator(new KeyCodeCombination(KeyCode.DIGIT2, KeyCombination.SHORTCUT_DOWN));
+        var findNextItem = CommandMenuItems.create(EditCommands.FIND_NEXT,
+            () -> CommandContext.forProject(project, menuBar));
+        var findPreviousItem = CommandMenuItems.create(EditCommands.FIND_PREVIOUS,
+            () -> CommandContext.forProject(project, menuBar));
 
-        var consoleItem = new LocalizedCheckMenuItem("railroad.menu.view.console", true);
-        consoleItem.setGraphic(new FontIcon(FontAwesomeSolid.TERMINAL));
-        consoleItem.setAccelerator(new KeyCodeCombination(KeyCode.DIGIT3, KeyCombination.SHORTCUT_DOWN));
+        LocalizedMenu toolWindowsMenu = createToolWindowsMenu(project, menuBar, workspaceActions);
 
-        var fullScreenItem = new LocalizedMenuItem("railroad.menu.view.full_screen");
+        var navigateBackItem = CommandMenuItems.create(Commands.NAVIGATE_BACK,
+            () -> CommandContext.withArgument(project, menuBar, workspaceActions));
+        navigateBackItem.setGraphic(new FontIcon(FontAwesomeSolid.ARROW_LEFT));
+
+        var navigateForwardItem = CommandMenuItems.create(Commands.NAVIGATE_FORWARD,
+            () -> CommandContext.withArgument(project, menuBar, workspaceActions));
+        navigateForwardItem.setGraphic(new FontIcon(FontAwesomeSolid.ARROW_RIGHT));
+
+        var goToFileItem = CommandMenuItems.create(Commands.GO_TO_FILE,
+            () -> CommandContext.forProject(project, menuBar));
+        goToFileItem.setGraphic(new FontIcon(FontAwesomeSolid.FILE_ALT));
+
+        var goToClassItem = CommandMenuItems.create(Commands.GO_TO_CLASS,
+            () -> CommandContext.forProject(project, menuBar));
+        goToClassItem.setGraphic(new FontIcon(FontAwesomeSolid.CUBE));
+
+        var goToDefinitionItem = CommandMenuItems.create(Commands.GO_TO_DEFINITION,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+        var goToImplementationItem = CommandMenuItems.create(Commands.GO_TO_IMPLEMENTATION,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+        var findUsagesItem = CommandMenuItems.create(Commands.FIND_USAGES,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+        findUsagesItem.setGraphic(new FontIcon(FontAwesomeSolid.SEARCH));
+
+        var renameItem = CommandMenuItems.create(Commands.RENAME,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+        renameItem.setGraphic(new FontIcon(FontAwesomeSolid.PEN));
+
+        var showCodeActionsItem = CommandMenuItems.create(Commands.SHOW_CODE_ACTIONS,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+        showCodeActionsItem.setGraphic(new FontIcon(FontAwesomeSolid.LIGHTBULB));
+
+        var resetCurrentLayoutItem = CommandMenuItems.create(Commands.RESET_CURRENT_LAYOUT,
+            () -> CommandContext.withArgument(project, menuBar, workspaceActions));
+        resetCurrentLayoutItem.setGraphic(new FontIcon(FontAwesomeSolid.UNDO));
+
+        var resetAllLayoutsItem = CommandMenuItems.create(Commands.RESET_ALL_LAYOUTS,
+            () -> CommandContext.withArgument(project, menuBar, workspaceActions));
+        resetAllLayoutsItem.setGraphic(new FontIcon(FontAwesomeSolid.HISTORY));
+
+        var fullScreenItem = CommandMenuItems.create(Commands.FULLSCREEN,
+            () -> CommandContext.forProject(project, menuBar));
         fullScreenItem.setGraphic(new FontIcon(FontAwesomeSolid.EXPAND));
-        fullScreenItem.setOnAction($ -> WindowManager.toggleFullScreen());
 
-        var runItem = new LocalizedMenuItem("railroad.menu.run.run");
+        var viewModeToggleGroup = new ToggleGroup();
+        Map<WorkspaceMode, LocalizedRadioMenuItem> viewModeItems = new LinkedHashMap<>();
+        for (WorkspaceMode viewMode : WorkspaceMode.REGISTRY.values()) {
+            var item = new LocalizedRadioMenuItem(viewMode.getLocalizationKey());
+            item.setToggleGroup(viewModeToggleGroup);
+            if (viewMode.getGraphic() != null) {
+                item.setGraphic(new FontIcon(viewMode.getGraphic()));
+            }
+
+            var command = Commands.viewMode(viewMode);
+            if (command != null) {
+                CommandMenuItems.bind(item, command, () -> CommandContext.forProject(project, menuBar));
+            } else {
+                CommandMenuItems.bind(item, ApplicationCommands.WORKSPACE_MODE,
+                    () -> CommandContext.withArgument(project, menuBar,
+                        new ApplicationCommands.ModeRequest(viewMode, viewModeRequester)));
+                Keybind accelerator = KeybindHandler.getKeybind(viewMode.getAcceleratorId());
+                if (accelerator != null) {
+                    bindConfiguredAccelerator(item, accelerator);
+                }
+
+                ObservableBooleanValue unavailable = viewMode.createUnavailableBinding(project);
+                if (unavailable != null) {
+                    item.disableProperty().bind(unavailable);
+                }
+            }
+
+            viewModeItems.put(viewMode, item);
+        }
+
+        var gitDetectingItem = new LocalizedMenuItem("railroad.ide.view_mode.git_detecting");
+        gitDetectingItem.setDisable(true);
+        gitDetectingItem.visibleProperty().bind(project.getGitManager().repositoryStateProperty()
+            .isEqualTo(GitRepositoryState.DETECTING));
+
+        var gitUnavailableItem = new LocalizedMenuItem("railroad.ide.view_mode.git_unavailable");
+        gitUnavailableItem.setDisable(true);
+        gitUnavailableItem.visibleProperty().bind(project.getGitManager().repositoryStateProperty()
+            .isEqualTo(GitRepositoryState.UNAVAILABLE));
+
+        var gitDetectionFailedItem = new LocalizedMenuItem("railroad.ide.view_mode.git_detection_failed");
+        gitDetectionFailedItem.visibleProperty().bind(project.getGitManager().repositoryStateProperty()
+            .isEqualTo(GitRepositoryState.FAILED));
+        CommandMenuItems.bind(gitDetectionFailedItem, Commands.RETRY_GIT_DETECTION,
+            () -> CommandContext.forProject(project, menuBar));
+
+        viewModeController.onViewModeChanged(viewMode -> viewModeToggleGroup.selectToggle(viewModeItems.get(viewMode)));
+
+        var viewModeMenu = new LocalizedMenu("railroad.menu.view.mode");
+        viewModeMenu.getItems().addAll(viewModeItems.values());
+        viewModeMenu.getItems().addAll(
+            gitDetectingItem,
+            gitUnavailableItem,
+            gitDetectionFailedItem);
+
+        var runItem = CommandMenuItems.create(RunCommands.RUN, () -> CommandContext.forProject(project, menuBar));
         runItem.setGraphic(new FontIcon(FontAwesomeSolid.PLAY));
-        runItem.setAccelerator(new KeyCodeCombination(KeyCode.F5));
 
-        var debugItem = new LocalizedMenuItem("railroad.menu.run.debug");
+        var debugItem = CommandMenuItems.create(RunCommands.DEBUG, () -> CommandContext.forProject(project, menuBar));
         debugItem.setGraphic(new FontIcon(FontAwesomeSolid.BUG));
-        debugItem.setAccelerator(new KeyCodeCombination(KeyCode.F6));
 
-        var stopItem = new LocalizedMenuItem("railroad.menu.run.stop");
+        var stopItem = CommandMenuItems.create(RunCommands.STOP, () -> CommandContext.forProject(project, menuBar));
         stopItem.setGraphic(new FontIcon(FontAwesomeSolid.STOP));
-        stopItem.setAccelerator(new KeyCodeCombination(KeyCode.F7));
 
-        var settingsItem = new LocalizedMenuItem("railroad.menu.tools.settings");
+        var settingsItem = CommandMenuItems.create(Commands.OPEN_SETTINGS,
+            () -> CommandContext.forProject(project, menuBar));
         settingsItem.setGraphic(new FontIcon(FontAwesomeSolid.COG));
-        settingsItem.setAccelerator(new KeyCodeCombination(KeyCode.COMMA, KeyCombination.SHORTCUT_DOWN));
-        settingsItem.setOnAction($ -> SettingsPane.openSettingsWindow());
 
-        var pluginsItem = new LocalizedMenuItem("railroad.menu.tools.plugins");
+        var pluginsItem = CommandMenuItems.create(Commands.OPEN_PLUGINS,
+            () -> CommandContext.forProject(project, menuBar));
         pluginsItem.setGraphic(new FontIcon(FontAwesomeSolid.PUZZLE_PIECE));
-        pluginsItem.setOnAction($ -> SettingsPane.openPluginsWindow());
 
-        var terminalItem = new LocalizedMenuItem("railroad.menu.tools.terminal");
+        var terminalItem = CommandMenuItems.create(Commands.toggleDockItem(IDEDockItem.TERMINAL),
+            () -> CommandContext.withArgument(project, menuBar, workspaceActions));
         terminalItem.setGraphic(new FontIcon(FontAwesomeSolid.TERMINAL));
-        terminalItem.setAccelerator(new KeyCodeCombination(KeyCode.T, KeyCombination.SHORTCUT_DOWN, KeyCombination.SHIFT_DOWN));
 
         var fileMenu = new LocalizedMenu("railroad.menu.file");
-        fileMenu.getItems().addAll(newFileItem, openFileItem, saveItem, saveAsItem, new SeparatorMenuItem(), exitItem);
+        fileMenu.getItems().addAll(newFileItem, openFileItem, openProjectItem, recentProjects, saveItem, saveAsItem,
+            saveAllItem, new SeparatorMenuItem(), exitItem);
         fileMenu.getStyleClass().add("rr-menu");
 
         var editMenu = new LocalizedMenu("railroad.menu.edit");
@@ -129,33 +266,107 @@ public final class IDEMenuBarFactory {
             pasteItem,
             new SeparatorMenuItem(),
             findItem,
-            replaceItem
-        );
+            replaceItem,
+            findNextItem,
+            findPreviousItem,
+            new SeparatorMenuItem(),
+            findInFilesItem,
+            replaceInFilesItem);
         editMenu.getStyleClass().add("rr-menu");
 
         var viewMenu = new LocalizedMenu("railroad.menu.view");
         viewMenu.getItems().addAll(
-            projectExplorerItem,
-            propertiesItem,
-            consoleItem,
+            navigateBackItem,
+            navigateForwardItem,
             new SeparatorMenuItem(),
-            fullScreenItem
-        );
+            goToFileItem,
+            goToClassItem,
+            goToDefinitionItem,
+            goToImplementationItem,
+            findUsagesItem,
+            new SeparatorMenuItem(),
+            viewModeMenu,
+            new SeparatorMenuItem(),
+            toolWindowsMenu,
+            resetCurrentLayoutItem,
+            resetAllLayoutsItem,
+            new SeparatorMenuItem(),
+            fullScreenItem);
         viewMenu.getStyleClass().add("rr-menu");
+
+        var refactorMenu = new LocalizedMenu("railroad.menu.refactor");
+        refactorMenu.getItems().addAll(showCodeActionsItem, renameItem);
+        refactorMenu.getStyleClass().add("rr-menu");
 
         var runMenu = new LocalizedMenu("railroad.menu.run");
         runMenu.getItems().addAll(runItem, debugItem, stopItem);
+        runMenu.getItems().add(new SeparatorMenuItem());
+        for (Command<RunConfiguration<?>> command : List.of(
+            RunCommands.RESUME,
+            RunCommands.PAUSE,
+            RunCommands.STEP_OVER,
+            RunCommands.STEP_INTO,
+            RunCommands.STEP_OUT)) {
+            runMenu.getItems().add(CommandMenuItems.create(command, () -> CommandContext.forProject(project, menuBar)));
+        }
+
         runMenu.getStyleClass().add("rr-menu");
 
         var toolsMenu = new LocalizedMenu("railroad.menu.tools");
         toolsMenu.getItems().addAll(settingsItem, pluginsItem, terminalItem);
         toolsMenu.getStyleClass().add("rr-menu");
 
-        var menuBar = new RRMenuBar(true, fileMenu, editMenu, viewMenu, runMenu, toolsMenu);
+        menuBar.getMenus().addAll(0, List.of(fileMenu, editMenu, viewMenu, refactorMenu, runMenu, toolsMenu));
         if (OperatingSystem.isMac()) {
             menuBar.useSystemMenuBarProperty().set(true);
         }
+
         menuBar.getStyleClass().add("rr-menu-bar");
         return menuBar;
+    }
+
+    private static LocalizedMenu createToolWindowsMenu(
+        Project project,
+        MenuBar menuBar,
+        IDEWorkspaceActions workspaceActions
+    ) {
+        var toolWindowsMenu = new LocalizedMenu("railroad.menu.view.tool_windows");
+        Map<IDEDockItem, LocalizedCheckMenuItem> menuItems = new EnumMap<>(IDEDockItem.class);
+        IDEDockItem.DockPosition previousPosition = null;
+
+        for (IDEDockItem dockItem : IDEDockItem.values()) {
+            if (previousPosition != null && previousPosition != dockItem.preferredDockPosition()) {
+                toolWindowsMenu.getItems().add(new SeparatorMenuItem());
+            }
+
+            var menuItem = new LocalizedCheckMenuItem(dockItem.localizationKey(), false);
+            menuItem.setGraphic(new FontIcon(dockItem.icon()));
+            CommandMenuItems.bind(menuItem, Commands.toggleDockItem(dockItem),
+                () -> CommandContext.withArgument(project, menuBar, workspaceActions));
+            menuItems.put(dockItem, menuItem);
+            toolWindowsMenu.getItems().add(menuItem);
+            previousPosition = dockItem.preferredDockPosition();
+        }
+
+        toolWindowsMenu.setOnShowing(_ -> menuItems.forEach((dockItem, menuItem) -> {
+            menuItem.setSelected(workspaceActions.isDockItemActive(dockItem));
+        }));
+
+        return toolWindowsMenu;
+    }
+
+    private static void bindConfiguredAccelerator(MenuItem menuItem, Keybind keybind) {
+        ListChangeListener<KeybindData> listener = _ -> updateConfiguredAccelerator(menuItem, keybind);
+        keybind.getKeys().addListener(new WeakListChangeListener<>(listener));
+        menuItem.getProperties().put("railroad:keybind-listener", listener);
+        updateConfiguredAccelerator(menuItem, keybind);
+    }
+
+    private static void updateConfiguredAccelerator(MenuItem menuItem, Keybind keybind) {
+        keybind.getKeys().stream()
+            .filter(keybindData -> keybindData.keyCode() != null && keybindData.keyCode() != KeyCode.UNDEFINED)
+            .findFirst()
+            .map(KeybindData::getKeyCodeCombination)
+            .ifPresentOrElse(menuItem::setAccelerator, () -> menuItem.setAccelerator(null));
     }
 }

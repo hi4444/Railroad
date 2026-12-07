@@ -11,8 +11,14 @@ import dev.railroadide.railroad.plugin.spi.inspection.JavaRuleContext;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * Provides built-in Java inspections for {@link JavaSemanticRules#EMPTY_CATCH}.
+ */
 @RegisteredInspection
 public class CoreEmptyCatchInspection implements JavaInspectionRuleProvider {
+    /**
+     * Stable identifier used to register this inspection provider.
+     */
     public static final String ID = "railroad:core-empty-catch";
 
     private static final List<JavaInspectionRule> RULES = List.of(
@@ -21,9 +27,7 @@ public class CoreEmptyCatchInspection implements JavaInspectionRuleProvider {
             JavaSemanticRules.EMPTY_CATCH.defaultSeverity(),
             JavaSemanticRules.EMPTY_CATCH.messageTemplate(),
             Set.of("core", "control-flow"),
-            CoreEmptyCatchInspection::reportEmptyCatch
-        )
-    );
+            CoreEmptyCatchInspection::reportEmptyCatch));
 
     @Override
     public String id() {
@@ -41,8 +45,9 @@ public class CoreEmptyCatchInspection implements JavaInspectionRuleProvider {
             if (block == null)
                 continue;
 
-            if (context.isEmptyBlock(block))
+            if (context.isEmptyBlock(block)) {
                 reporter.report(syntaxNode);
+            }
         }
     }
 }

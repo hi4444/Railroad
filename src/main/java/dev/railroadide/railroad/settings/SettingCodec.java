@@ -11,12 +11,23 @@ import java.util.function.Function;
  *
  * @param <T> The type of the setting value.
  * @param <N> The type of the node to display.
+ * @param id unique codec identifier
+ * @param nodeToValue converts a UI node to a setting value
+ * @param valueToNode applies a setting value to a UI node
+ * @param jsonDecoder decodes a JSON value
+ * @param jsonEncoder encodes a setting value as JSON
+ * @param createNode creates a UI node for a setting value
  * @see Setting
  * @see DefaultSettingCodecs
  */
-public record SettingCodec<T, N extends Node>(String id, Function<N, T> nodeToValue, BiConsumer<T, N> valueToNode,
-                                              Function<JsonElement, T> jsonDecoder,
-                                              Function<T, JsonElement> jsonEncoder, Function<T, N> createNode) {
+public record SettingCodec<T, N extends Node>(
+    String id,
+    Function<N, T> nodeToValue,
+    BiConsumer<T, N> valueToNode,
+    Function<JsonElement, T> jsonDecoder,
+    Function<T, JsonElement> jsonEncoder,
+    Function<T, N> createNode
+) {
     /**
      * Serializes the setting value to JSON.
      *
@@ -51,7 +62,7 @@ public record SettingCodec<T, N extends Node>(String id, Function<N, T> nodeToVa
     /**
      * Creates a new builder for a SettingCodec with an ID.
      *
-     * @param id  The unique identifier for the setting codec.
+     * @param id The unique identifier for the setting codec.
      * @param <T> The type of the setting value.
      * @param <N> The type of the node to display.
      * @return A new Builder instance with the specified ID.
@@ -82,6 +93,7 @@ public record SettingCodec<T, N extends Node>(String id, Function<N, T> nodeToVa
             this.nodeToValue = node -> null; // Default to returning null
             this.valueToNode = (value, node) -> {
             }; // Default to doing nothing
+
             this.jsonDecoder = json -> null; // Default to returning null
             this.jsonEncoder = value -> null; // Default to returning null
             this.createNode = value -> null; // Default to returning null

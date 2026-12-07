@@ -5,6 +5,9 @@ import javax.tools.SimpleJavaFileObject;
 import java.net.URI;
 import java.nio.file.Path;
 
+/**
+ * A file object used to represent source coming from a string.
+ */
 public class JavaSourceFromString extends SimpleJavaFileObject {
     private final String code;
 
@@ -15,7 +18,8 @@ public class JavaSourceFromString extends SimpleJavaFileObject {
      * @param code The source code string
      */
     public JavaSourceFromString(String name, String code) {
-        super(URI.create("string:///" + name.replace('.', '/') + JavaFileObject.Kind.SOURCE.extension), JavaFileObject.Kind.SOURCE);
+        super(URI.create("string:///" + name.replace('.', '/') + Kind.SOURCE.extension),
+            Kind.SOURCE);
         this.code = code;
     }
 
@@ -28,7 +32,7 @@ public class JavaSourceFromString extends SimpleJavaFileObject {
      * @param code The source code string
      */
     public JavaSourceFromString(Path path, String code) {
-        super(path.toUri(), JavaFileObject.Kind.SOURCE);
+        super(path.toUri(), Kind.SOURCE);
         this.code = code;
     }
 

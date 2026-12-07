@@ -7,7 +7,7 @@ import dev.railroadide.railroad.ui.RRButton;
 import dev.railroadide.railroad.ui.RRCard;
 import dev.railroadide.railroad.ui.styling.ButtonSize;
 import dev.railroadide.railroad.ui.styling.ButtonVariant;
-import dev.railroadide.railroad.utility.TimeFormatter;
+import dev.railroadide.railroad.utility.TimeFormatingUtils;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.beans.InvalidationListener;
@@ -37,8 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class ProjectListCell extends ListCell<Project> {
     private static final LongProperty ELAPSED_TICK = new SimpleLongProperty();
     private static final Timeline ELAPSED_TIMELINE = new Timeline(
-        new KeyFrame(Duration.seconds(1), $ -> ELAPSED_TICK.set(ELAPSED_TICK.get() + 1))
-    );
+        new KeyFrame(Duration.seconds(1), _ -> ELAPSED_TICK.set(ELAPSED_TICK.get() + 1)));
     private static final AtomicInteger ATTACHED_CELLS = new AtomicInteger();
 
     static {
@@ -54,7 +53,7 @@ public class ProjectListCell extends ListCell<Project> {
     private final Label lastOpenedLabel = new Label();
     private final RRButton ellipsisButton = new RRButton();
     private final HBox facetTagsBox = new HBox();
-    private final InvalidationListener elapsedTickListener = $ -> refreshElapsedText();
+    private final InvalidationListener elapsedTickListener = _ -> refreshElapsedText();
 
     /**
      * Constructs a new ProjectListCell with modern styling and context menu functionality.
@@ -64,6 +63,12 @@ public class ProjectListCell extends ListCell<Project> {
     public ProjectListCell() {
         super();
         getStyleClass().add("project-list-cell");
+        setMinWidth(0);
+        setPrefWidth(0);
+        card.setMaxWidth(Double.MAX_VALUE);
+        infoBox.setMinWidth(0);
+        nameLabel.setWrapText(true);
+        pathLabel.setWrapText(true);
 
         card.getStyleClass().add("project-list-card");
         root.setAlignment(Pos.CENTER_LEFT);
@@ -101,15 +106,15 @@ public class ProjectListCell extends ListCell<Project> {
 
         var dropdown = new ContextMenu();
         var openItem = new MenuItem("Open");
-        openItem.setOnAction($ -> {
+        openItem.setOnAction(_ -> {
             Project project = getItem();
             if (project != null) {
-                project.open();
+                project.open(null);
             }
         });
 
         var removeItem = new MenuItem("Remove");
-        removeItem.setOnAction($ -> {
+        removeItem.setOnAction(_ -> {
             Project project = getItem();
             if (project != null) {
                 Railroad.PROJECT_MANAGER.removeProject(project);
@@ -117,10 +122,10 @@ public class ProjectListCell extends ListCell<Project> {
         });
 
         dropdown.getItems().addAll(openItem, removeItem);
-        ellipsisButton.setOnAction($ -> dropdown.show(ellipsisButton, Side.BOTTOM, 0, 0));
+        ellipsisButton.setOnAction(_ -> dropdown.show(ellipsisButton, Side.BOTTOM, 0, 0));
 
         ELAPSED_TICK.addListener(new WeakInvalidationListener(elapsedTickListener));
-        sceneProperty().addListener((obs, oldScene, newScene) -> {
+        sceneProperty().addListener((_, oldScene, newScene) -> {
             if (oldScene == null && newScene != null) {
                 if (ATTACHED_CELLS.incrementAndGet() == 1) {
                     ELAPSED_TIMELINE.play();
@@ -134,6 +139,13 @@ public class ProjectListCell extends ListCell<Project> {
         });
     }
 
+    /**
+     * Refreshes the project card when JavaFX reuses this cell, including its icon, paths, facet tags,
+     * and elapsed time. Empty cells have their graphics and elapsed-time text cleared.
+     *
+     * @param project the project assigned to this cell, or {@code null}
+     * @param empty whether the cell represents an empty row
+     */
     @Override
     protected void updateItem(Project project, boolean empty) {
         super.updateItem(project, empty);
@@ -155,16 +167,18 @@ public class ProjectListCell extends ListCell<Project> {
             for (Facet<?> facet : project.getFacets()) {
                 if (facet != null && facet.getType() != null) {
                     // Use the FacetType's name for the tag
-                    Label tagLabel = new Label(facet.getType().name());
+                    var tagLabel = new Label(facet.getType().name());
                     tagLabel.getStyleClass().add("project-list-facet-tag");
                     tagLabel.getStyleClass().add("facet-" + facet.getType().id());
                     String description = facet.getType().description();
                     if (description != null && !description.isBlank()) {
                         Tooltip.install(tagLabel, new Tooltip(description));
                     }
+
                     facetTagsBox.getChildren().add(tagLabel);
                 }
             }
+
             setGraphic(card);
         }
     }
@@ -176,7 +190,6 @@ public class ProjectListCell extends ListCell<Project> {
             return;
         }
 
-        lastOpenedLabel.setText(TimeFormatter.formatElapsed(project.getLastOpened()));
+        lastOpenedLabel.setText(TimeFormatingUtils.formatElapsed(project.getLastOpened()));
     }
-
 }

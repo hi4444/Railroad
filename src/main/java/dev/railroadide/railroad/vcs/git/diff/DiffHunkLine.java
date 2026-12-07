@@ -30,16 +30,24 @@ public record DiffHunkLine(
             line.oldLineNumber(),
             line.newLineNumber(),
             line.content(),
-            true
-        );
+            true);
     }
 
     /**
      * Type of line represented in a diff hunk.
      */
     public enum LineType {
+        /**
+         * An unchanged line present in both the old and new file.
+         */
         CONTEXT,
+        /**
+         * A line present only in the new file.
+         */
         ADDITION,
+        /**
+         * A line present only in the old file.
+         */
         DELETION
     }
 }

@@ -4,6 +4,7 @@ import dev.railroadide.railroad.ide.diagnostics.RegisteredInspection;
 import dev.railroadide.railroad.ide.diagnostics.rules.java.JavaSemanticRules;
 import dev.railroadide.railroad.ide.sst.impl.java.JavaSemanticAnalyzer;
 import dev.railroadide.railroad.ide.sst.impl.java.JavaSyntaxKinds;
+import dev.railroadide.railroad.ide.sst.impl.java.JavaUnicodeEscapes;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxNode;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxToken;
 import dev.railroadide.railroad.plugin.spi.inspection.JavaInspectionRule;
@@ -16,8 +17,14 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+/**
+ * Provides built-in Java inspections for {@link JavaSemanticRules#CONDITIONAL_EXPRESSION_WITH_IDENTICAL_BRANCHES}.
+ */
 @RegisteredInspection
 public class CoreConditionalExpressionWithIdenticalBranchesInspection implements JavaInspectionRuleProvider {
+    /**
+     * Stable identifier used to register this inspection provider.
+     */
     public static final String ID = "railroad:core-conditional-expression-with-identical-branches";
 
     private static final List<JavaInspectionRule> RULES = List.of(
@@ -26,9 +33,7 @@ public class CoreConditionalExpressionWithIdenticalBranchesInspection implements
             JavaSemanticRules.CONDITIONAL_EXPRESSION_WITH_IDENTICAL_BRANCHES.defaultSeverity(),
             JavaSemanticRules.CONDITIONAL_EXPRESSION_WITH_IDENTICAL_BRANCHES.messageTemplate(),
             Set.of("core", "control-flow"),
-            CoreConditionalExpressionWithIdenticalBranchesInspection::reportConditionalExpressionWithIdenticalBranches
-        )
-    );
+            CoreConditionalExpressionWithIdenticalBranchesInspection::reportConditionalExpressionWithIdenticalBranches));
 
     @Override
     public String id() {
@@ -40,7 +45,10 @@ public class CoreConditionalExpressionWithIdenticalBranchesInspection implements
         return RULES;
     }
 
-    private static void reportConditionalExpressionWithIdenticalBranches(JavaRuleContext context, JavaInspectionRuleReporter reporter) {
+    private static void reportConditionalExpressionWithIdenticalBranches(
+        JavaRuleContext context,
+        JavaInspectionRuleReporter reporter
+    ) {
         for (SyntaxNode syntaxNode : context.nodesOfKind(JavaSyntaxKinds.CONDITIONAL_EXPRESSION.id())) {
             List<SyntaxNode> expressions = context.directExpressionChildren(syntaxNode);
             SyntaxNode thenExpr = context.unwrapTransparentExpression(expressions.get(1));
@@ -66,7 +74,8 @@ public class CoreConditionalExpressionWithIdenticalBranchesInspection implements
             if (JavaSemanticAnalyzer.isTriviaToken(leftToken) || JavaSemanticAnalyzer.isTriviaToken(rightToken))
                 return JavaSemanticAnalyzer.isTriviaToken(leftToken) == JavaSemanticAnalyzer.isTriviaToken(rightToken);
 
-            return Objects.equals(leftToken.text(), rightToken.text())
+            return Objects.equals(JavaUnicodeEscapes.translate(leftToken.text()),
+                JavaUnicodeEscapes.translate(rightToken.text()))
                 && Objects.equals(leftToken.kind(), rightToken.kind());
         }
 

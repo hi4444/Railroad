@@ -5,9 +5,15 @@ import dev.railroadide.railroad.Railroad;
 import java.util.HashMap;
 import java.util.Map;
 
+/**
+ * Registry and factory for logical contexts in which keybinds may be active.
+ */
 public class KeybindContexts {
     private static final Map<String, KeybindContext> contexts = new HashMap<>();
 
+    /**
+     * Context marker that makes a keybind active in every context.
+     */
     public static final KeybindContext ALL = registerContext(new KeybindContext("all"));
 
     /**
@@ -21,6 +27,7 @@ public class KeybindContexts {
             Railroad.LOGGER.warn("Attempted to register a duplicate keybind context: {}", context);
             return getContext(context.id());
         }
+
         contexts.put(context.id(), context);
 
         return context;
@@ -33,7 +40,8 @@ public class KeybindContexts {
      * @return The keybind context with the given id, or the existing context if a context with that id already exists.
      */
     public static KeybindContext of(String id) {
-        if (getContext(id) != null) return getContext(id);
+        if (getContext(id) != null)
+            return getContext(id);
 
         return registerContext(new KeybindContext(id));
     }
@@ -42,6 +50,11 @@ public class KeybindContexts {
         return contexts.get(id);
     }
 
+    /**
+     * Identifies a logical area or mode in which keybinds can be dispatched.
+     *
+     * @param id unique context identifier
+     */
     public record KeybindContext(String id) {
     }
 }

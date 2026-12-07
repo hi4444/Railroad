@@ -5,11 +5,16 @@ import dev.railroadide.railroad.ide.sst.ast.AstNode;
 import dev.railroadide.railroad.ide.sst.ast.AstVisitor;
 import dev.railroadide.railroad.ide.sst.ast.Span;
 import dev.railroadide.railroad.ide.sst.ast.clazz.ClassBodyDeclaration;
-import dev.railroadide.railroad.ide.sst.ast.generic.ClassMember;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 
+/**
+ * A class body block executed during class initialization.
+ *
+ * @param span source range occupied by this node
+ * @param body class initialization statements
+ */
 public record StaticInitializerBlock(Span span, BlockStatement body) implements ClassBodyDeclaration {
     @Override
     public AstKind kind() {

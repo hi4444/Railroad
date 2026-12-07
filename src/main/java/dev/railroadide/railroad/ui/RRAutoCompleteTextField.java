@@ -24,18 +24,28 @@ public class RRAutoCompleteTextField extends RRTextField {
     private final CustomMenuItem suggestionsContainer = new CustomMenuItem(suggestionsListView, false);
     private AutoCompleteOptions autoCompleteOptions = new AutoCompleteOptions();
 
+    /**
+     * Creates an empty suggestion-capable field with no configured suggestion source.
+     */
     public RRAutoCompleteTextField() {
         this(null);
     }
 
+    /**
+     * Creates a suggestion-capable field with localized prompt text.
+     *
+     * @param localizationKey the translation key for the prompt
+     * @param args formatting arguments for the translation
+     */
     public RRAutoCompleteTextField(String localizationKey, Object... args) {
         super(localizationKey, args);
+        initializeSuggestions();
     }
 
-    @Override
-    protected void initialize() {
-        super.initialize();
-
+    /**
+     * Initializes suggestions after the superclass constructor and instance field initializers have completed.
+     */
+    private void initializeSuggestions() {
         suggestionsPopup.setAutoHide(true);
         suggestionsContainer.setHideOnClick(false);
         getStyleClass().add("rr-auto-complete-text-field");
@@ -101,9 +111,9 @@ public class RRAutoCompleteTextField extends RRTextField {
     }
 
     private List<String> fetchSuggestions(String query) {
-        Collection<String> source = autoCompleteOptions.getSuggestionsProvider() != null ?
-            autoCompleteOptions.getSuggestionsProvider().apply(query) :
-            resolveStaticSuggestions();
+        Collection<String> source = autoCompleteOptions.getSuggestionsProvider() != null
+            ? autoCompleteOptions.getSuggestionsProvider().apply(query)
+            : resolveStaticSuggestions();
 
         if (source == null || source.isEmpty())
             return List.of();
@@ -127,9 +137,9 @@ public class RRAutoCompleteTextField extends RRTextField {
     }
 
     private Collection<String> resolveStaticSuggestions() {
-        return autoCompleteOptions.getSuggestionsSupplier() != null ?
-            autoCompleteOptions.getSuggestionsSupplier().get() :
-            List.of();
+        return autoCompleteOptions.getSuggestionsSupplier() != null
+            ? autoCompleteOptions.getSuggestionsSupplier().get()
+            : List.of();
     }
 
     private boolean matches(String candidate, String normalizedQuery) {
@@ -179,16 +189,17 @@ public class RRAutoCompleteTextField extends RRTextField {
 
     private void adjustPopupSize() {
         Platform.runLater(() -> {
-            double rowHeight = suggestionsListView.getFixedCellSize() > 0 ?
-                suggestionsListView.getFixedCellSize() :
-                MIN_SUGGESTION_HEIGHT;
+            double rowHeight = suggestionsListView.getFixedCellSize() > 0
+                ? suggestionsListView.getFixedCellSize()
+                : MIN_SUGGESTION_HEIGHT;
             double maxPopupHeight = suggestionsListView.getMaxHeight();
             if (maxPopupHeight <= 0 || maxPopupHeight == Region.USE_COMPUTED_SIZE) {
                 maxPopupHeight = MAX_POPUP_HEIGHT;
             }
 
             int itemCount = Math.max(1, suggestionsListView.getItems().size());
-            double prefHeight = (itemCount * rowHeight) + suggestionsListView.snappedTopInset() + suggestionsListView.snappedBottomInset();
+            double prefHeight = (itemCount * rowHeight) + suggestionsListView.snappedTopInset()
+                + suggestionsListView.snappedBottomInset();
 
             double clampedHeight = Math.min(maxPopupHeight, prefHeight);
             suggestionsListView.setMinHeight(Math.min(rowHeight, clampedHeight));
@@ -210,7 +221,10 @@ public class RRAutoCompleteTextField extends RRTextField {
     }
 
     /**
-     * Applies the provided auto-complete options to this text field.
+     * Retains the supplied options for future queries and immediately applies its suggestion cell factory.
+     *
+     * @param options the options to use for suggestion lookup and presentation
+     * @throws IllegalArgumentException if options is null
      */
     public void applyOptions(AutoCompleteOptions options) {
         if (options == null)

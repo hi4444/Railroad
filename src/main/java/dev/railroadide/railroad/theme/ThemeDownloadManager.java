@@ -47,6 +47,7 @@ public class ThemeDownloadManager {
             LOGGER.error("Theme download URL is null");
             return false;
         }
+
         String url = theme.getDownloadUrl();
         String[] split = url.split("[/\\s]");
         String fileName = split[split.length - 1];
@@ -165,6 +166,11 @@ public class ThemeDownloadManager {
         return ImmutableList.copyOf(THEMES_CACHE);
     }
 
+    /**
+     * Gets the themes directory path
+     *
+     * @return {@link Path} - The themes directory path
+     */
     public static Path getThemesDirectory() {
         return ConfigHandler.getConfigDirectory().resolve("themes");
     }

@@ -1,10 +1,15 @@
 package dev.railroadide.railroad.ide.ui.git.overview;
 
+import dev.railroadide.railroad.Services;
+import dev.railroadide.railroad.command.CommandButtons;
+import dev.railroadide.railroad.command.CommandContext;
+import dev.railroadide.railroad.command.GitCommands;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.ui.*;
+import dev.railroadide.railroad.ui.id.UIIds;
 import dev.railroadide.railroad.ui.localized.LocalizedText;
 import dev.railroadide.railroad.ui.styling.ButtonVariant;
-import dev.railroadide.railroad.utility.TimeFormatter;
+import dev.railroadide.railroad.utility.TimeFormatingUtils;
 import dev.railroadide.railroad.vcs.git.GitManager;
 import dev.railroadide.railroad.vcs.git.remote.GitRemote;
 import dev.railroadide.railroad.vcs.git.remote.GitUpstream;
@@ -21,6 +26,9 @@ import org.kordamp.ikonli.fontawesome6.FontAwesomeSolid;
 
 import java.util.List;
 
+/**
+ * Provides repository synchronization actions and overview status.
+ */
 public class GitOverviewHeaderPane extends RRVBox {
     private final RRHBox actionsBox = new RRHBox();
     private final GridPane infoGrid = new RRGridPane();
@@ -47,7 +55,13 @@ public class GitOverviewHeaderPane extends RRVBox {
     private final Timeline upstreamElapsedTimeline;
     private final GitManager gitManager;
 
+    /**
+     * Creates repository synchronization actions and overview status controls.
+     *
+     * @param project project whose files and workspace are being displayed
+     */
     public GitOverviewHeaderPane(Project project) {
+        Services.UI_MANAGER.assignWhileAttached(UIIds.Git.GIT_OVERVIEW_HEADER, this);
         getStyleClass().add("git-overview-header-pane");
 
         // Actions Box
@@ -55,17 +69,20 @@ public class GitOverviewHeaderPane extends RRVBox {
         actionsBox.setAlignment(Pos.CENTER);
         var fetchButton = new RRButton("railroad.git.overview.header.fetch.button", FontAwesomeSolid.SYNC_ALT);
         fetchButton.setVariant(ButtonVariant.PRIMARY);
-        fetchButton.setOnAction($ -> project.getGitManager().fetch());
+        CommandButtons.bind(fetchButton, GitCommands.FETCH,
+            () -> CommandContext.withArgument(null, this, project.getGitManager()));
         actionsBox.getChildren().add(fetchButton);
 
         var pullButton = new RRButton("railroad.git.overview.header.pull.button", FontAwesomeSolid.DOWNLOAD);
         pullButton.setVariant(ButtonVariant.PRIMARY);
-        pullButton.setOnAction($ -> project.getGitManager().pull());
+        CommandButtons.bind(pullButton, GitCommands.PULL,
+            () -> CommandContext.withArgument(null, this, project.getGitManager()));
         actionsBox.getChildren().add(pullButton);
 
         var pushButton = new RRButton("railroad.git.overview.header.push.button", FontAwesomeSolid.PAPER_PLANE);
         pushButton.setVariant(ButtonVariant.PRIMARY);
-        pushButton.setOnAction($ -> project.getGitManager().push());
+        CommandButtons.bind(pushButton, GitCommands.PUSH,
+            () -> CommandContext.withArgument(null, this, project.getGitManager()));
         actionsBox.getChildren().add(pushButton);
 
         getChildren().add(actionsBox);
@@ -80,9 +97,10 @@ public class GitOverviewHeaderPane extends RRVBox {
         updateHeaderInfo(gitManager);
         listenForUpdates(gitManager);
 
-        upstreamElapsedTimeline = new Timeline(new KeyFrame(Duration.seconds(1), $ -> updateUpstreamRow(this.gitManager)));
+        upstreamElapsedTimeline = new Timeline(
+            new KeyFrame(Duration.seconds(1), _ -> updateUpstreamRow(this.gitManager)));
         upstreamElapsedTimeline.setCycleCount(Timeline.INDEFINITE);
-        sceneProperty().addListener((obs, oldScene, newScene) -> {
+        sceneProperty().addListener((_, _, newScene) -> {
             if (newScene == null) {
                 upstreamElapsedTimeline.stop();
             } else {
@@ -112,7 +130,7 @@ public class GitOverviewHeaderPane extends RRVBox {
         infoGrid.add(new RRFlowPane(6, 6, repoNameText, repoStatusTag), 1, row);
         GridPane.setValignment(infoGrid.getChildren().getLast(), VPos.CENTER);
         row++;
-        Region separator0 = new Region();
+        var separator0 = new Region();
         separator0.getStyleClass().add("git-overview-grid-row-separator");
         infoGrid.add(separator0, 0, row, 2, 1); // col=0, row=current, columnspan=2, rowspan=1
         row++;
@@ -128,7 +146,7 @@ public class GitOverviewHeaderPane extends RRVBox {
         infoGrid.add(new RRFlowPane(6, 6, headBranchText, headUpstreamTag), 1, row);
         GridPane.setValignment(infoGrid.getChildren().getLast(), VPos.CENTER);
         row++;
-        Region separator1 = new Region();
+        var separator1 = new Region();
         separator1.getStyleClass().add("git-overview-grid-row-separator");
         infoGrid.add(separator1, 0, row, 2, 1);
         row++;
@@ -137,12 +155,14 @@ public class GitOverviewHeaderPane extends RRVBox {
         upstreamBehindText.getStyleClass().addAll("git-overview-table-value-text", "git-overview-value-strong");
         var upstreamBehindLabel = new Text("behind");
         upstreamBehindLabel.getStyleClass().add("git-overview-table-value-text");
-        upstreamBehindTag.getChildren().addAll(createDot("git-overview-dot-warn"), upstreamBehindLabel, upstreamBehindText);
+        upstreamBehindTag.getChildren().addAll(createDot("git-overview-dot-warn"), upstreamBehindLabel,
+            upstreamBehindText);
 
         upstreamAheadText.getStyleClass().addAll("git-overview-table-value-text", "git-overview-value-strong");
         var upstreamAheadLabel = new Text("ahead");
         upstreamAheadLabel.getStyleClass().add("git-overview-table-value-text");
-        upstreamAheadTag.getChildren().addAll(createDot("git-overview-dot-good"), upstreamAheadLabel, upstreamAheadText);
+        upstreamAheadTag.getChildren().addAll(createDot("git-overview-dot-good"), upstreamAheadLabel,
+            upstreamAheadText);
 
         upstreamFetchText.getStyleClass().addAll("git-overview-table-value-text", "git-overview-mono");
         var upstreamFetchLabel = new Text("last fetch");
@@ -153,7 +173,7 @@ public class GitOverviewHeaderPane extends RRVBox {
         infoGrid.add(new RRFlowPane(6, 6, upstreamBehindTag, upstreamAheadTag, upstreamFetchTag), 1, row);
         GridPane.setValignment(infoGrid.getChildren().getLast(), VPos.CENTER);
         row++;
-        Region separator2 = new Region();
+        var separator2 = new Region();
         separator2.getStyleClass().add("git-overview-grid-row-separator");
         infoGrid.add(separator2, 0, row, 2, 1);
         row++;
@@ -188,6 +208,7 @@ public class GitOverviewHeaderPane extends RRVBox {
             conflictedChip.setCount(0);
             return;
         }
+
         List<GitFileChange> changes = status.changes();
         boolean dirty = !changes.isEmpty();
 
@@ -224,21 +245,21 @@ public class GitOverviewHeaderPane extends RRVBox {
     }
 
     private void listenForUpdates(GitManager gitManager) {
-        gitManager.repoStatusProperty().addListener((obs, oldStatus, newStatus) ->
-            updateHeaderInfo(gitManager));
+        gitManager.repoStatusProperty().addListener((_, _, _) -> updateHeaderInfo(gitManager));
     }
 
     private void updateUpstreamRow(GitManager gitManager) {
-        var status = gitManager.getRepoStatus();
+        GitRepoStatus status = gitManager.getRepoStatus();
         if (status == null) {
             upstreamBehindText.setText("0");
             upstreamAheadText.setText("0");
             upstreamFetchText.setText("Never");
             return;
         }
+
         upstreamBehindText.setText(Long.toString(status.behind()));
         upstreamAheadText.setText(Long.toString(status.ahead()));
-        upstreamFetchText.setText(TimeFormatter.formatElapsed(gitManager.getLastFetchTimestamp()));
+        upstreamFetchText.setText(TimeFormatingUtils.formatElapsed(gitManager.getLastFetchTimestamp()));
     }
 
     private void configureChangeChips() {

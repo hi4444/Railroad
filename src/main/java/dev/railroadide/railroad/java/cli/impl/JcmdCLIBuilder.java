@@ -166,12 +166,12 @@ public class JcmdCLIBuilder implements CLIBuilder<Process, JcmdCLIBuilder> {
      * Adds a diagnostic command to be executed.
      *
      * @param command The name of the diagnostic command (e.g., "GC.heap_info").
-     * @param args    Optional arguments for the command.
+     * @param args Optional arguments for the command.
      * @return This builder instance.
      */
     public JcmdCLIBuilder addDiagnosticCommand(String command, String... args) {
         Objects.requireNonNull(command, "Command name cannot be null");
-        var commandTokens = new ArrayList<String>();
+        List<String> commandTokens = new ArrayList<String>();
         commandTokens.add(command);
         if (args != null) {
             commandTokens.addAll(Arrays.asList(args));
@@ -203,8 +203,10 @@ public class JcmdCLIBuilder implements CLIBuilder<Process, JcmdCLIBuilder> {
             case HELP -> command.add("-h");
             case LIST -> command.add("-l");
             case COMMAND -> {
-                if (target.value() != null)
+                if (target.value() != null) {
                     command.add(target.value());
+                }
+
                 if (commandFile != null) {
                     command.add("-f");
                     command.add(commandFile.toString());
@@ -256,15 +258,15 @@ public class JcmdCLIBuilder implements CLIBuilder<Process, JcmdCLIBuilder> {
      * Represents the target JVM for the {@code jcmd} command.
      */
     private record Target(TargetType type, String value) {
-        static Target none() {
+        private static Target none() {
             return new Target(TargetType.NONE, null);
         }
 
-        static Target pid(String pid) {
+        private static Target pid(String pid) {
             return new Target(TargetType.PID, pid);
         }
 
-        static Target mainClass(String mainClass) {
+        private static Target mainClass(String mainClass) {
             return new Target(TargetType.MAIN_CLASS, mainClass);
         }
     }

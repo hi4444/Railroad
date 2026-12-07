@@ -33,6 +33,13 @@ public class JinfoCLIBuilder implements CLIBuilder<Process, JinfoCLIBuilder> {
         this.jdk = Objects.requireNonNull(jdk, "JDK cannot be null");
     }
 
+    /**
+     * Creates a builder that uses {@code jinfo} from the supplied JDK.
+     *
+     * @param jdk the JDK providing the executable; must not be null
+     * @return a new builder ready for configuration
+     * @throws NullPointerException if jdk is null
+     */
     public static JinfoCLIBuilder create(JDK jdk) {
         return new JinfoCLIBuilder(jdk);
     }
@@ -119,7 +126,7 @@ public class JinfoCLIBuilder implements CLIBuilder<Process, JinfoCLIBuilder> {
     /**
      * Adds a flag to the `jinfo` command with an enabled or disabled state.
      *
-     * @param name    the name of the flag; must not be null
+     * @param name the name of the flag; must not be null
      * @param enabled whether the flag is enabled (true) or disabled (false)
      * @return the current `JinfoCLIBuilder` instance
      * @throws NullPointerException if the flag name is null
@@ -133,7 +140,7 @@ public class JinfoCLIBuilder implements CLIBuilder<Process, JinfoCLIBuilder> {
     /**
      * Adds a flag to the `jinfo` command with a specific value.
      *
-     * @param name  the name of the flag; must not be null
+     * @param name the name of the flag; must not be null
      * @param value the value of the flag; must not be null
      * @return the current `JinfoCLIBuilder` instance
      * @throws NullPointerException if the flag name or value is null

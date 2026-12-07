@@ -1,5 +1,8 @@
 package dev.railroadide.railroad.ide.completion;
 
+import dev.railroadide.railroad.ide.language.impl.JavaLanguageSupport;
+import dev.railroadide.railroad.ide.sst.document.api.DocumentSnapshot;
+import dev.railroadide.railroad.ide.sst.document.api.TextDocumentSnapshot;
 import org.eclipse.jdt.core.dom.*;
 import org.jetbrains.annotations.Nullable;
 
@@ -10,11 +13,33 @@ import java.util.stream.Collectors;
 
 /**
  * Default completion provider using Eclipse JDT to resolve types and members.
+ *
+ * @param filePath optional legacy file context; completion uses the supplied snapshot
+ * @param systemModulePaths paths supplied to the JDT binding environment
  */
-public record JdtCompletionProvider(Path filePath, String[] systemModulePaths) implements CompletionProvider {
+public record JdtCompletionProvider(@Nullable Path filePath, String[] systemModulePaths) implements CompletionProvider {
+    /**
+     * Creates a JDT provider whose document location is supplied by each snapshot.
+     *
+     * @param systemModulePaths paths supplied to the JDT binding environment
+     */
+    public JdtCompletionProvider(String[] systemModulePaths) {
+        this(null, systemModulePaths);
+    }
+
     @Override
-    public @Nullable CompletionResult compute(String document, int triggerAt) {
-        if (document == null || document.isEmpty() || triggerAt < 0 || triggerAt >= document.length())
+    public boolean shouldTrigger(String insertedText) {
+        return insertedText.endsWith(".");
+    }
+
+    @Override
+    public @Nullable CompletionResult compute(DocumentSnapshot snapshot, int triggerAt) {
+        if (!(snapshot instanceof TextDocumentSnapshot textSnapshot)
+            || !JavaLanguageSupport.LANGUAGE_ID.equals(textSnapshot.languageId()))
+            return null;
+
+        String document = textSnapshot.text();
+        if (document.isEmpty() || triggerAt < 0 || triggerAt >= document.length())
             return null;
 
         if (document.charAt(triggerAt) != '.')
@@ -24,17 +49,17 @@ public record JdtCompletionProvider(Path filePath, String[] systemModulePaths) i
         if (range == null)
             return null;
 
-        ASTParser parser = ASTParser.newParser(AST.JLS21);
+        ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
         parser.setSource(document.toCharArray());
         parser.setKind(ASTParser.K_COMPILATION_UNIT);
         parser.setResolveBindings(true);
         parser.setBindingsRecovery(true);
         parser.setStatementsRecovery(true);
-        parser.setUnitName(filePath.getFileName().toString());
+        parser.setUnitName(snapshot.uri().fileName().orElse("Snapshot.java"));
         parser.setEnvironment(systemModulePaths, null, null, false);
 
         CompilationUnit unit = (CompilationUnit) parser.createAST(null);
-        NodeFinder finder = new NodeFinder(unit, range.start(), Math.max(1, range.length()));
+        var finder = new NodeFinder(unit, range.start(), Math.max(1, range.length()));
         ASTNode node = finder.getCoveredNode();
         if (node == null) {
             node = finder.getCoveringNode();
@@ -58,7 +83,7 @@ public record JdtCompletionProvider(Path filePath, String[] systemModulePaths) i
         if (suggestions.isEmpty())
             return null;
 
-        return new CompletionResult(triggerAt, suggestions);
+        return new CompletionResult(triggerAt + 1, suggestions);
     }
 
     private CompletionTarget resolveCompletionTarget(ASTNode node) {
@@ -134,8 +159,13 @@ public record JdtCompletionProvider(Path filePath, String[] systemModulePaths) i
         return declaration.getName().getFullyQualifiedName();
     }
 
-    private void addMembers(ITypeBinding type, boolean staticContext, String currentPackage,
-                            LinkedHashSet<CompletionItem> results, Set<String> visited) {
+    private void addMembers(
+        ITypeBinding type,
+        boolean staticContext,
+        String currentPackage,
+        LinkedHashSet<CompletionItem> results,
+        Set<String> visited
+    ) {
         if (type == null)
             return;
 
@@ -153,7 +183,7 @@ public record JdtCompletionProvider(Path filePath, String[] systemModulePaths) i
             return;
 
         if (working.isArray()) {
-            results.add(new CompletionItem("length", "length : int"));
+            results.add(CompletionItem.field("length", "int", false));
             addMembers(working.getSuperclass(), staticContext, currentPackage, results, visited);
             return;
         }
@@ -233,26 +263,29 @@ public record JdtCompletionProvider(Path filePath, String[] systemModulePaths) i
     private CompletionItem createFieldItem(IVariableBinding field) {
         String name = field.getName();
         String type = renderType(field.getType());
-        String prefix = Modifier.isStatic(field.getModifiers()) ? "static " : "";
-        return new CompletionItem(name, prefix + name + " : " + type);
+        return CompletionItem.field(name, type, Modifier.isStatic(field.getModifiers()));
     }
 
     private CompletionItem createMethodItem(IMethodBinding method) {
         String name = method.getName();
-        String prefix = Modifier.isStatic(method.getModifiers()) ? "static " : "";
         String parameters = Arrays.stream(method.getParameterTypes())
             .map(JdtCompletionProvider::renderType)
             .collect(Collectors.joining(", "));
         String returnType = renderType(method.getReturnType());
-        return new CompletionItem(name, prefix + name + "(" + parameters + ") : " + returnType);
+        return CompletionItem.method(name, parameters, returnType, Modifier.isStatic(method.getModifiers()));
     }
 
     private CompletionItem createTypeItem(ITypeBinding type) {
         String name = type.getName();
-        String prefix = Modifier.isStatic(type.getModifiers()) ? "static " : "";
-        return new CompletionItem(name, prefix + name + " (type)");
+        return CompletionItem.type(name, Modifier.isStatic(type.getModifiers()));
     }
 
+    /**
+     * Renders a JDT type using qualified names and erased type variables.
+     *
+     * @param type type represented in the signature or binding
+     * @return type name, or {@code ?} when unavailable
+     */
     public static String renderType(ITypeBinding type) {
         if (type == null)
             return "?";

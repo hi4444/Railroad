@@ -18,14 +18,19 @@ import java.util.*;
 /**
  * Presents run configurations grouped by type and optional folder hierarchy.
  */
-final class RunConfigurationTreeView extends TreeView<RunConfigurationTreeView.TreeEntry> {
+public final class RunConfigurationTreeView extends TreeView<RunConfigurationTreeView.TreeEntry> {
     private final ObservableList<RunConfiguration<?>> configurations;
     private final Map<UUID, TreeItem<TreeEntry>> configurationTreeItems = new HashMap<>();
     private final ObjectProperty<RunConfiguration<?>> selectedConfiguration = new SimpleObjectProperty<>();
     private boolean updatingSelection;
     private UUID pendingSelectionId;
 
-    RunConfigurationTreeView(ObservableList<RunConfiguration<?>> configurations) {
+    /**
+     * Builds a grouped configuration tree and keeps it synchronized with the observable configuration list.
+     *
+     * @param configurations the observable configurations to display
+     */
+    public RunConfigurationTreeView(ObservableList<RunConfiguration<?>> configurations) {
         this.configurations = configurations;
         setShowRoot(false);
         getStyleClass().add("run-configuration-tree-view");
@@ -44,14 +49,17 @@ final class RunConfigurationTreeView extends TreeView<RunConfigurationTreeView.T
                         setText(L18n.localize(type.getLocalizationKey()));
                         setGraphic(createTypeIcon(type));
                     }
+
                     case FolderTreeEntry(String name) -> {
                         setText(name);
                         setGraphic(new FontIcon(FontAwesomeSolid.FOLDER));
                     }
+
                     case ConfigurationTreeEntry(RunConfiguration<?> configuration) -> {
                         setText(getConfigurationDisplayName(configuration));
                         setGraphic(createTypeIcon(configuration.type()));
                     }
+
                     default -> {
                         setText(null);
                         setGraphic(null);
@@ -73,7 +81,12 @@ final class RunConfigurationTreeView extends TreeView<RunConfigurationTreeView.T
         rebuildTree();
     }
 
-    ObjectProperty<RunConfiguration<?>> selectedConfigurationProperty() {
+    /**
+     * Returns the property linking configuration selection to the selected tree entry.
+     *
+     * @return the writable selected-configuration property; null represents no configuration selection
+     */
+    public ObjectProperty<RunConfiguration<?>> selectedConfigurationProperty() {
         return selectedConfiguration;
     }
 
@@ -107,10 +120,12 @@ final class RunConfigurationTreeView extends TreeView<RunConfigurationTreeView.T
             String folderPath = sanitizeFolderPath(configuration.folderPath());
             if (!folderPath.isBlank()) {
                 List<String> segments = extractFolderSegments(folderPath);
-                StringBuilder currentPath = new StringBuilder();
+                var currentPath = new StringBuilder();
                 for (String segment : segments) {
-                    if (!currentPath.isEmpty())
+                    if (!currentPath.isEmpty()) {
                         currentPath.append('/');
+                    }
+
                     currentPath.append(segment);
                     String pathKey = currentPath.toString();
                     TreeItem<TreeEntry> folderItem = folders.get(pathKey);
@@ -120,6 +135,7 @@ final class RunConfigurationTreeView extends TreeView<RunConfigurationTreeView.T
                         parent.getChildren().add(folderItem);
                         folders.put(pathKey, folderItem);
                     }
+
                     parent = folderItem;
                 }
             }
@@ -162,8 +178,9 @@ final class RunConfigurationTreeView extends TreeView<RunConfigurationTreeView.T
 
     private void selectPendingOrCurrentConfiguration() {
         UUID targetId = pendingSelectionId;
-        if (targetId == null && selectedConfiguration.get() != null)
+        if (targetId == null && selectedConfiguration.get() != null) {
             targetId = selectedConfiguration.get().uuid();
+        }
 
         if (targetId == null) {
             clearTreeSelection();
@@ -189,8 +206,9 @@ final class RunConfigurationTreeView extends TreeView<RunConfigurationTreeView.T
         try {
             getSelectionModel().select(treeItem);
             int row = getRow(treeItem);
-            if (row >= 0)
+            if (row >= 0) {
                 scrollTo(row);
+            }
         } finally {
             updatingSelection = false;
         }
@@ -225,12 +243,13 @@ final class RunConfigurationTreeView extends TreeView<RunConfigurationTreeView.T
     }
 
     private List<String> extractFolderSegments(String folderPath) {
-        var segments = folderPath.split("[/\\\\]");
+        String[] segments = folderPath.split("[/\\\\]");
         List<String> cleaned = new ArrayList<>();
         for (String segment : segments) {
             String trimmed = segment.trim();
-            if (!trimmed.isEmpty())
+            if (!trimmed.isEmpty()) {
                 cleaned.add(trimmed);
+            }
         }
 
         return cleaned;
@@ -243,7 +262,10 @@ final class RunConfigurationTreeView extends TreeView<RunConfigurationTreeView.T
         return icon;
     }
 
-    interface TreeEntry {
+    /**
+     * Marker for configuration, folder, and type entries displayed by the run configuration tree.
+     */
+    public interface TreeEntry {
     }
 
     private record TypeTreeEntry(RunConfigurationType<?> type) implements TreeEntry {

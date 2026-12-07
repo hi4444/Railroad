@@ -20,6 +20,9 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
+/**
+ * Cache manager that persists entries in a SQLite database and keeps a memory mirror.
+ */
 public class SqlCacheManager implements IterableCacheManager {
     private final Connection connection;
     private final Map<String, MetadataCacheEntry<?>> memoryCache = new ConcurrentHashMap<>();
@@ -27,11 +30,23 @@ public class SqlCacheManager implements IterableCacheManager {
         .registerModule(new JavaTimeModule())
         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
+    /**
+     * Opens a SQLite-compatible JDBC connection and initializes the cache schema.
+     *
+     * @param uri the JDBC connection URI
+     * @throws SQLException if the connection or schema cannot be created
+     */
     public SqlCacheManager(String uri) throws SQLException {
         this.connection = DriverManager.getConnection(uri);
         initSchema();
     }
 
+    /**
+     * Opens a SQLite cache database file.
+     *
+     * @param dbFile the database file
+     * @throws SQLException if the connection or schema cannot be created
+     */
     public SqlCacheManager(Path dbFile) throws SQLException {
         this("jdbc:sqlite:" + dbFile.toAbsolutePath());
     }
@@ -70,7 +85,8 @@ public class SqlCacheManager implements IterableCacheManager {
                 if (rs.next()) {
                     byte[] jsonBytes = rs.getBytes("value");
 
-                    T data = objectMapper.readValue(jsonBytes, objectMapper.getTypeFactory().constructType(typeToken.getType()));
+                    T data = objectMapper.readValue(jsonBytes,
+                        objectMapper.getTypeFactory().constructType(typeToken.getType()));
 
                     Instant lastFetched = Instant.ofEpochMilli(rs.getLong("last_fetched"));
                     Duration ttl = Duration.ofSeconds(rs.getLong("ttl_seconds"));
@@ -139,10 +155,16 @@ public class SqlCacheManager implements IterableCacheManager {
     }
 
     @Override
+    /**
+     * Lists the entries stored in the SQLite database.
+     *
+     * @return the readable cache entries; entries that cannot be deserialized are omitted
+     */
     public Iterable<CacheEntryWrapper> entries() {
         List<CacheEntryWrapper> results = new ArrayList<>();
         try (Statement stmt = connection.createStatement()) {
-            ResultSet rs = stmt.executeQuery("SELECT key, value, type, last_fetched, ttl_seconds, etag FROM cache_entries");
+            ResultSet rs = stmt
+                .executeQuery("SELECT key, value, type, last_fetched, ttl_seconds, etag FROM cache_entries");
             while (rs.next()) {
                 String key = rs.getString("key");
                 String typeName = rs.getString("type");
@@ -154,8 +176,7 @@ public class SqlCacheManager implements IterableCacheManager {
 
                     MetadataCacheEntry<?> entry = objectMapper.readValue(
                         jsonBytes,
-                        objectMapper.getTypeFactory().constructParametricType(MetadataCacheEntry.class, clazz)
-                    );
+                        objectMapper.getTypeFactory().constructParametricType(MetadataCacheEntry.class, clazz));
 
                     results.add(new CacheEntryWrapper(key, entry, typeToken));
                 } catch (Exception exception) {
