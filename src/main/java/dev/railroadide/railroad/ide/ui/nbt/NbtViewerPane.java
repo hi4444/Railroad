@@ -11,6 +11,7 @@ import dev.railroadide.railroad.minecraft.nbt.RegionFile;
 import dev.railroadide.railroad.minecraft.nbt.SnbtWriter;
 import dev.railroadide.railroad.ui.RRButton;
 import dev.railroadide.railroad.ui.RRCheckBox;
+import dev.railroadide.railroad.ui.RRTextArea;
 import dev.railroadide.railroad.ui.RRTextField;
 import dev.railroadide.railroad.ui.localized.LocalizedLabel;
 import dev.railroadide.railroad.ui.localized.LocalizedTooltip;
@@ -19,7 +20,6 @@ import dev.railroadide.railroad.utility.FileUtils;
 import javafx.application.Platform;
 import javafx.geometry.Orientation;
 import javafx.scene.control.SplitPane;
-import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
@@ -61,7 +61,7 @@ public class NbtViewerPane extends BorderPane {
     private final LocalizedLabel searchResultLabel = new LocalizedLabel("");
     private final TextField pathField = new TextField();
     private final LocalizedLabel typeLabel = new LocalizedLabel("");
-    private final TextArea snbtArea = new TextArea();
+    private final RRTextArea snbtArea = new RRTextArea();
     private final LocalizedLabel statusLabel = new LocalizedLabel("railroad.nbt_viewer.status.loading");
     private final SplitPane content = new SplitPane();
     private List<NbtRoot> roots = List.of();
@@ -157,6 +157,12 @@ public class NbtViewerPane extends BorderPane {
         HBox.setHgrow(spacer, Priority.SOMETIMES);
         var toolbar = new HBox(searchField, matchCaseBox, previous, next, searchResultLabel, spacer, expand, collapse,
             copySnbt, copyPath, reload);
+        toolbar.getChildren().forEach(child -> {
+            if (child instanceof Region region && child != spacer && child != searchField) {
+                region.setMinWidth(Region.USE_PREF_SIZE);
+            }
+        });
+
         toolbar.getStyleClass().add("nbt-toolbar");
         return toolbar;
     }
