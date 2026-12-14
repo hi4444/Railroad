@@ -266,6 +266,10 @@ public final class IDEMenuBarFactory {
             () -> CommandContext.withArgument(project, menuBar, workspaceActions));
         terminalItem.setGraphic(new FontIcon(FontAwesomeSolid.TERMINAL));
 
+        var musicEditorItem = CommandMenuItems.create(Commands.OPEN_MUSIC_EDITOR,
+            () -> CommandContext.forProject(project, menuBar));
+        musicEditorItem.setGraphic(new FontIcon(FontAwesomeSolid.MUSIC));
+
         var fileMenu = new LocalizedMenu("railroad.menu.file");
         fileMenu.getItems().addAll(newFileItem, openFileItem, openProjectItem, recentProjects, saveItem, saveAsItem,
             saveAllItem, new SeparatorMenuItem(), exitItem);
@@ -336,7 +340,7 @@ public final class IDEMenuBarFactory {
         runMenu.getStyleClass().add("rr-menu");
 
         var toolsMenu = new LocalizedMenu("railroad.menu.tools");
-        toolsMenu.getItems().addAll(settingsItem, pluginsItem, terminalItem);
+        toolsMenu.getItems().addAll(settingsItem, pluginsItem, terminalItem, musicEditorItem);
         toolsMenu.getStyleClass().add("rr-menu");
 
         menuBar.getMenus().addAll(0, List.of(fileMenu, editMenu, viewMenu, refactorMenu, runMenu, toolsMenu));

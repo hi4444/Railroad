@@ -14,7 +14,8 @@ public final class LanguageSupports {
         PlainTextLanguageSupport.INSTANCE,
         ImageLanguageSupport.INSTANCE,
         NbtLanguageSupport.INSTANCE,
-        RegionLanguageSupport.INSTANCE);
+        RegionLanguageSupport.INSTANCE,
+        MusicSequenceLanguageSupport.INSTANCE);
 
     private LanguageSupports() {
     }

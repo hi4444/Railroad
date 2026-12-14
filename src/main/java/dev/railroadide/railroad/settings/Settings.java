@@ -488,6 +488,18 @@ public final class Settings {
             .build());
 
     /**
+     * Whether the music sequencer plays a short pop when a note is deleted.
+     */
+    public static final Setting<Boolean> MUSIC_SEQUENCER_NOTE_DELETE_SOUND = registerSetting(
+        Setting.builder(Boolean.class, "railroad:note_delete_sound")
+            .treePath("music_sequencer")
+            .category(SettingCategory.simple("railroad:ide.music_sequencer"))
+            .codec(DefaultSettingCodecs.BOOLEAN)
+            .defaultValue(true)
+            .canBeNull(false)
+            .build());
+
+    /**
      * Whether Backspace removes indentation in steps.
      */
     public static final Setting<Boolean> SMART_BACKSPACE = registerSetting(
