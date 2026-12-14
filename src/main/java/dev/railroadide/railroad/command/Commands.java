@@ -12,6 +12,7 @@ import dev.railroadide.railroad.ide.ui.IDEDockItem;
 import dev.railroadide.railroad.ide.ui.IDEWorkspaceActions;
 import dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorPane;
 import dev.railroadide.railroad.ide.ui.codeeditor.LineEditing;
+import dev.railroadide.railroad.ide.ui.music.MusicEditorTabs;
 import dev.railroadide.railroad.ide.ui.editor.EditorTab;
 import dev.railroadide.railroad.ide.ui.editor.EditorTabManager;
 import dev.railroadide.railroad.ide.ui.navigation.quickopen.GoToClassContributor;
@@ -115,6 +116,16 @@ public final class Commands {
         _ -> true,
         _ -> exitApplication(),
         List.of(new KeybindData(KeyCode.Q, new KeyCombination.Modifier[]{KeyCombination.SHORTCUT_DOWN})));
+
+    /**
+     * Opens a new, unsaved song in the music editor.
+     */
+    public static final Command<Void> OPEN_MUSIC_EDITOR = registerBasicCommand(
+        "railroad:open_music_editor",
+        "railroad.menu.tools.music_editor",
+        _ -> true,
+        context -> MusicEditorTabs.openNew(context.project()),
+        List.of());
 
     /**
      * Invokes the reset current layout action on the supplied target.

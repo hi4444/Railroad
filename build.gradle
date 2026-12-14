@@ -111,6 +111,7 @@ dependencies {
     implementation 'com.google.code.gson:gson:2.13.2'
     implementation 'com.squareup.okhttp3:okhttp:5.2.1'
     implementation 'org.json:json:20250517'
+    implementation 'org.jcraft:jorbis:0.0.17'
     implementation 'io.github.palexdev:materialfx:11.17.0'
     implementation 'ch.qos.logback:logback-classic:1.5.20'
     implementation 'org.apache.groovy:groovy-all:5.0.2'
@@ -158,6 +159,7 @@ dependencies {
 
     testImplementation 'org.junit.jupiter:junit-jupiter-api:6.0.0'
     testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:6.0.0'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.0.0'
     testRuntimeOnly 'org.projectlombok:lombok:1.18.42'
 }
 
